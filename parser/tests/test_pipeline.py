@@ -158,6 +158,34 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(term["source_file"].startswith("[root]/home/tester/.hermes/"))
 
 
+class NoHermesTests(unittest.TestCase):
+    def test_input_without_hermes_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "home", "student"))
+            summary = run(tmp, os.path.join(tmp, "out"))
+        self.assertEqual(summary["records"], 0)
+        self.assertTrue(any("no Hermes Agent home found" in w for w in summary["warnings"]))
+
+    def test_mounted_image_swap_is_carved(self):
+        """Dead-box: a mounted root's /swap.img is found and carved without being named."""
+        with tempfile.TemporaryDirectory() as tmp:
+            build_hermes_home(tmp)
+            with open(os.path.join(tmp, "swap.img"), "wb") as fh:
+                fh.write(b"\x00" * 8192 + b"2026-10-26 15:59:59,000 INFO [20261026_235959_eeeeee] agent.tool_executor: "
+                         b"tool terminal completed (0.10s, 5 chars)\n" + b"\x00" * 8192)
+            summary = run(tmp, os.path.join(tmp, "out"))
+            records, _ = load(os.path.join(tmp, "out"))
+        self.assertEqual(len(summary["carving"]), 1)
+        self.assertTrue(summary["carving"][0]["file"].endswith("/swap.img"))
+        carved = [r for r in records if r["provenance"] == "carved_swap"]
+        self.assertTrue(any(r["session_id"] == "20261026_235959_eeeeee" for r in carved))
+
+    def test_missing_input_is_a_clear_error(self):
+        from alibitrace.cli import main
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(main(["parse", os.path.join(tmp, "nope"), "-o", os.path.join(tmp, "out")]), 2)
+
+
 class OtherMachineTests(unittest.TestCase):
     """Nothing is tied to one machine's evidence: another user, a suffixed home with a profile,
     a host clock at UTC-5, another model and endpoint, and a copied home in an arbitrary folder."""

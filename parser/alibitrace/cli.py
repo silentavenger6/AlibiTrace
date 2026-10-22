@@ -39,8 +39,10 @@ def _print_summary(summary: dict, out_dir: str) -> None:
     print(f"  attribution {c['by_attribution']}")
     for cv in summary.get("carving", []):
         print(f"  carved    {cv['file']}: {cv['bytes']:,} bytes, new {cv['new_records']}, hits {cv['hits']}")
-    if summary["warnings"]:
-        print(f"  warnings  {len(summary['warnings'])} (see summary.json)")
+    for w in summary["warnings"][:5]:
+        print(f"  WARNING   {w}")
+    if len(summary["warnings"]) > 5:
+        print(f"  ... {len(summary['warnings']) - 5} more warnings in summary.json")
 
 
 def main(argv: list | None = None) -> int:
@@ -85,6 +87,12 @@ def main(argv: list | None = None) -> int:
         return 0
 
     if args.cmd == "parse":
+        if not os.path.exists(args.input):
+            print(f"alibitrace: input not found: {args.input}\n"
+                  "  INPUT is a UAC collection (uac-*.tar.gz or its extracted folder), a mounted filesystem,\n"
+                  "  or a Hermes home folder (~/.hermes by default; another user's home needs sudo).",
+                  file=sys.stderr)
+            return 2
         _setup_logging(args.out, args.verbose)
         from .pipeline import run
         summary = run(args.input, args.out, tz=args.tz, swap=args.swap, unallocated=args.unallocated,

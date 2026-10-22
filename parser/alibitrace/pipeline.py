@@ -87,6 +87,9 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
 
         system.prepass(ctx)
         records = hermes.collect(ctx)
+        if not ctx.summary.get("hermes"):
+            ctx.warn("no Hermes Agent home found in the input (looked for ~/.hermes*, its profiles and "
+                     "HERMES_HOME); check the path, or whether Hermes runs under another user")
         records += system.collect(ctx)
         if carve:
             records += carve_all(ctx, records, swap or [], unallocated or [])

@@ -17,15 +17,48 @@ UAC already ships `files/applications/ai_tools/hermes.yaml`, but its file-name f
 
 It also has no exclusions, so it copies about 2.5 GB of bundled source code and runtimes. `uac/artifacts/alibitrace/hermes.yaml` replaces it.
 
-## 1. Collect (on the Ubuntu machine, as root)
+## 1. Collect
+
+The machine that ran the LLM tools is the evidence. Nothing is installed or analysed on it. It is touched only to collect, from external media, writing to external media, or not at all if its disk is imaged. Analysis runs on a separate workstation: a clean Linux VM, or Windows.
+
+| Machine | Role | What runs there |
+|---|---|---|
+| Target (ran Hermes) | Evidence | UAC from a collection kit, or nothing (dead-box) |
+| Workstation | Analysis | `alibitrace parse`, recovery, carving, reports |
+
+### a) Live collection (target running)
+
+This is the only way to capture running processes, network connections and the swap in use.
+
+On the workstation, build a collection kit on a USB stick or a VM shared folder (`<kit>` below). `install.sh` copies `artifacts/alibitrace/` and `profiles/alibitrace.yaml` into the UAC copy:
 
 ```bash
-git clone https://github.com/tclahr/uac.git ~/uac
-"AlibiTrace/Linux Solution/uac/install.sh" ~/uac     # copies the AlibiTrace artifacts into UAC
-cd ~/uac && sudo ./uac -p alibitrace /media/evidence
+git clone https://github.com/tclahr/uac.git <kit>/uac
+sh "AlibiTrace/Linux Solution/uac/install.sh" <kit>/uac
 ```
 
-`install.sh` copies `artifacts/alibitrace/` and `profiles/alibitrace.yaml` into the UAC checkout. Check `./uac --help` for artifact/profile validation and for collecting from a mounted image instead of the live system.
+On the target, run UAC from the kit and write the evidence back to it. This is the only command run on the target:
+
+```bash
+cd <kit>/uac && sudo ./uac -p alibitrace <kit>/evidence
+```
+
+UAC records its own actions in `uac.log`; its small footprint (the `sudo` log entry, its processes) is part of the report. Check `./uac --help` for artifact and profile validation.
+
+### b) Dead-box collection (target powered off)
+
+This makes no change to the target, and suits VM-based evaluation. Copy the VM's disk to the workstation and open it read-only:
+
+```bash
+sudo apt install -y qemu-utils sleuthkit
+qemu-img convert -O raw target.vmdk target.raw && sha256sum target.raw > target.raw.sha256
+sudo losetup --read-only --find --show -P target.raw    # e.g. /dev/loop0
+lsblk /dev/loop0                                         # the ext4 root partition (LVM: sudo vgchange -ay)
+sudo mkdir -p /mnt/target && sudo mount -o ro,noload /dev/loop0p3 /mnt/target   # noload: no journal replay
+sudo blkls -A /dev/loop0p3 > unalloc.bin                 # unallocated space, for carving
+```
+
+Parse `/mnt/target` directly in step 2. AlibiTrace reads a mounted filesystem the same way it reads a UAC collection: it finds every user's Hermes home and carves `/swap.img`. It needs `sudo` because home folders are private.
 
 What the `alibitrace` profile collects:
 
@@ -37,14 +70,15 @@ What the `alibitrace` profile collects:
 | `alibitrace/system_context.yaml` | `date -R`, time zone and host name: Hermes logs are in local time, `state.db` in UTC. |
 | UAC built-ins | Shell history, `/var/log` (apt/dpkg), the journal, systemd units, `/etc`, users, processes, sockets. |
 
-Unallocated space is not collected by UAC. To carve it, image the disk (for a VM: `VBoxManage clonemedium disk.vdi disk.raw --format RAW` or `qemu-img convert -O raw`), extract the free blocks of the ext4 partition with `blkls -A -o <offset> disk.raw > unalloc.bin` (The Sleuth Kit), and pass the result with `--unallocated`.
+UAC does not collect unallocated space. Take it from a disk image as in 1b (`blkls -A`) and pass it with `--unallocated`.
 
-## 2. Parse (on any analysis machine, Linux or Windows)
+## 2. Parse (on the workstation, Linux or Windows)
 
 ```bash
 cd parser
-python -m alibitrace parse /media/evidence/uac-ubuntu-linux-20261021130000.tar.gz -o out/ \
-    [--unallocated unalloc.bin] [--tz Asia/Singapore] [--show-secrets]
+python3 -m alibitrace parse <kit>/evidence/uac-<host>-linux-<time>.tar.gz -o ~/cases/case1   # from 1a
+sudo python3 -m alibitrace parse /mnt/target -o ~/cases/case1 --unallocated unalloc.bin    # from 1b
+#   optional: --tz Europe/London (override the time zone)   --show-secrets (keep credentials)
 ```
 
 The output is:
@@ -58,13 +92,14 @@ The output is:
 
 ## 3. Evaluate
 
-On a VM snapshot with Hermes configured:
+The driver is the one part that runs on the target, because it plays the user who creates the activity. Run it from the kit (copy `eval/` there), on a VM snapshot with Hermes configured:
 
 ```bash
-python3 eval/driver.py eval/scenarios/prompt_injection.json --out eval/runs/injection
-sudo ~/uac/uac -p alibitrace /media/evidence
-python -m alibitrace parse /media/evidence/uac-*.tar.gz -o out/
-python3 eval/score.py eval/runs/injection/ground_truth.jsonl out/records.jsonl --json score.json
+# target: generate activity and record ground truth (written to the kit)
+python3 <kit>/eval/driver.py <kit>/eval/scenarios/prompt_injection.json --out <kit>/runs/injection
+# collect with 1a or 1b, then on the workstation:
+python3 -m alibitrace parse <evidence> -o ~/cases/injection
+python3 "Linux Solution/eval/score.py" <kit>/runs/injection/ground_truth.jsonl ~/cases/injection/records.jsonl --json score.json
 ```
 
 Revert the snapshot between scenarios. The scenarios are `benign`, `autonomous_task`, `prompt_injection` (a file with hidden instructions) and `deletion` (delete the session and clear history after the task).
@@ -76,7 +111,7 @@ If Hermes asks for approval before running commands, pass `--hermes-arg=--yolo` 
 
 ## Sample data
 
-`hermes project/` (a copy of a real `~/.hermes`) is git-ignored because it contains live credentials. Parse it directly:
+`hermes project/` (a copy of a real `~/.hermes`) is git-ignored because it contains live credentials. It is useful for development; parse it on the workstation like any copied home:
 
 ```bash
 python -m alibitrace parse "../Linux Solution/hermes project/.hermes" -o out/
