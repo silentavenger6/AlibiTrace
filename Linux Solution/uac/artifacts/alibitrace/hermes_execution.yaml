@@ -8,7 +8,7 @@ artifacts:
     description: Collect Hermes CLI launcher wrappers (created by the installer).
     supported_os: [linux, macos]
     collector: file
-    path: "%user_home%/.local/bin /usr/local/bin"
+    path: %user_home%/.local/bin /usr/local/bin
     name_pattern: ["hermes", "hermes-*"]
     file_type: [f, l]
     max_depth: 1
@@ -17,7 +17,7 @@ artifacts:
     description: Collect Hermes desktop entries.
     supported_os: [linux]
     collector: file
-    path: "%user_home%/.local/share/applications /usr/share/applications"
+    path: %user_home%/.local/share/applications /usr/share/applications
     name_pattern: ["*hermes*.desktop"]
     max_depth: 1
     ignore_date_range: true

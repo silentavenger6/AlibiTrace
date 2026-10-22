@@ -1,0 +1,58 @@
+{
+  "tool": "alibitrace",
+  "version": "0.1.0",
+  "schema_version": "1.0",
+  "started_utc": "2026-10-22T12:40:18Z",
+  "finished_utc": "2026-10-22T12:40:30Z",
+  "input": {
+    "path": "C:\\Ubuntushare\\evidence\\uac-keng-VMware-Virtual-Platform-linux-20261022201958.tar.gz",
+    "kind": "uac",
+    "host": "keng-VMware-Virtual-Platform",
+    "os": "linux",
+    "sha256": "936bc464f177c240d9aec29e4615cc4f8e254460f89f4b33f6c5678313f4989f",
+    "original_root": null
+  },
+  "timezone": {
+    "used": "+08:00",
+    "method": "collected date -R"
+  },
+  "records": 38,
+  "counts": {
+    "by_artifact_type": {
+      "install": 21,
+      "execution": 17
+    },
+    "by_provenance": {
+      "intact": 38
+    },
+    "by_attribution": {}
+  },
+  "attribution": {
+    "carved_prompts_adopted": 0
+  },
+  "redactions": {},
+  "secrets_redacted": true,
+  "integrity": {
+    "checked": 0,
+    "matched": 0,
+    "mismatched": []
+  },
+  "hermes": [],
+  "shell_history_matches": 19,
+  "carving": [
+    {
+      "file": "[root]/swap.img",
+      "provenance": "carved_swap",
+      "bytes": 3530555392,
+      "hits": {},
+      "duplicates": 0,
+      "new_records": 0,
+      "swap_signature": true,
+      "sha256": "b7581314f06cc778d6fc3a1f3686a41ae1b8a29c74287d1759daf7cbea454830",
+      "seconds": 6.5
+    }
+  ],
+  "warnings": [
+    "no Hermes Agent home found in the input (looked for ~/.hermes*, its profiles and HERMES_HOME); check the path, or whether Hermes runs under another user"
+  ]
+}

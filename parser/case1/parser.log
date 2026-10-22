@@ -1,0 +1,1 @@
+2026-10-22 20:40:23,856 WARNING no Hermes Agent home found in the input (looked for ~/.hermes*, its profiles and HERMES_HOME); check the path, or whether Hermes runs under another user
