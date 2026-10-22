@@ -30,7 +30,8 @@
         "log_event",
         "deletion_indicator",
         "maintenance"
-      ]
+      ],
+      "description": "session: one conversation or agent session; message: a conversation turn (user, assistant, system); tool_call: an action the agent invoked; tool_result: what an action returned; file_operation: a file an action read or wrote; prompt_history: an entry of the client's prompt history; memory: persistent agent memory or persona; config: configuration, model endpoints, credentials present (values redacted); config_snapshot: an earlier, timestamped configuration and what changed; install: installation or update evidence; execution: process, service, gateway or scheduler activity; log_event: an application log line tied to agent activity; deletion_indicator: evidence that data existed and was removed; maintenance: application housekeeping that destroys deleted data"
     },
     "provenance": {
       "enum": [
@@ -42,7 +43,8 @@
         "log_only",
         "carved_swap",
         "carved_unallocated"
-      ]
+      ],
+      "description": "intact: read from the application's storage as it stands; recovered_wal: a row version found only in a SQLite write-ahead-log frame (deleted or changed since); recovered_stale_page: a row in a main-database page that the write-ahead log has since replaced; recovered_freelist: a row in a database page freed by a delete; recovered_freeblock: a row carved from free space inside a page; often partial, row id lost; log_only: reconstructed from application logs; no stored copy survives; carved_swap: carved from a swap file or partition; carved_unallocated: carved from unallocated disk space"
     },
     "record_id": {
       "type": "string"
@@ -156,7 +158,8 @@
         "scheduled",
         "unattributed",
         null
-      ]
+      ],
+      "description": "user_requested: made in the agent's first turn after the user's instruction; autonomous: chosen by the agent after reading a tool result, or in a turn the agent started itself; scheduled: started by a scheduler (cron, kanban) rather than a person; unattributed: no originating instruction could be matched"
     },
     "originating_instruction_id": {
       "type": [
@@ -190,7 +193,8 @@
         "recovered_prompt",
         "delegation",
         null
-      ]
+      ],
+      "description": "db_link: instruction and action are both stored rows; log_link: the instruction comes from an application log line; time_window: matched by time only; recovered_prompt: the instruction was recovered or carved after deletion; delegation: inherited from the parent session that delegated the work"
     },
     "source_file": {
       "type": [

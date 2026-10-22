@@ -52,6 +52,7 @@ The output is:
 - `out/records.jsonl`: one record per line, in the shared schema (`parser/record.schema.json`);
 - `out/records.csv`: the same records, flattened for Timeline Explorer or Excel;
 - `out/summary.json`: counts, recovery and WAL statistics, the time-zone decision and how it was made, carving statistics, integrity checks against UAC hashes, and warnings.
+- `out/README.md`: a plain-language guide to that run. It covers what was found, what each field means and where to start looking.
 
 `INPUT` can also be an extracted UAC directory, a mounted filesystem root, or a copied `~/.hermes` folder (the original path is worked out from the copy's own files). Credentials such as bot tokens and API keys are redacted to `[REDACTED:<type>]` unless `--show-secrets` is given.
 

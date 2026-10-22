@@ -16,11 +16,11 @@ from alibitrace.timeutil import LocalTime, majority_offset, tz_from_rfc2822  # n
 class HermesLogTests(unittest.TestCase):
     def test_turn_start_with_truncated_preview_and_origin(self):
         msg = "x" * 80 + "..."
-        line = (f"2026-10-18 20:48:02,861 INFO [20261018_194849_593ad8] agent.turn_context: conversation turn: "
-                f"session=20261018_194849_593ad8 model=qwen3.6:35b-a3b provider=custom platform=cli history=173 "
+        line = (f"2026-10-18 20:48:02,861 INFO [20260105_093000_1a2b3c4d] agent.turn_context: conversation turn: "
+                f"session=20260105_093000_1a2b3c4d model=llama3.1:8b provider=custom platform=cli history=173 "
                 f"msg={msg!r} origin=background_review")
         ev = fmt.parse_log_line(line)
-        self.assertEqual(ev["sid"], "20261018_194849_593ad8")
+        self.assertEqual(ev["sid"], "20260105_093000_1a2b3c4d")
         self.assertEqual(ev["kind"], "turn_start")
         self.assertEqual(ev["fields"]["origin"], "background_review")
         self.assertTrue(ev["fields"]["preview_truncated"])
@@ -28,8 +28,8 @@ class HermesLogTests(unittest.TestCase):
         self.assertEqual(ev["dt"], datetime(2026, 10, 18, 20, 48, 2, 861000))
 
     def test_preview_with_quotes_uses_python_repr(self):
-        line = ("2026-10-18 20:12:01,070 INFO [20261018_201159_33337c85] agent.turn_context: conversation turn: "
-                "session=20261018_201159_33337c85 model=m provider=custom platform=telegram history=0 "
+        line = ("2026-10-18 20:12:01,070 INFO [20260105_101500_5e6f7a8b] agent.turn_context: conversation turn: "
+                "session=20260105_101500_5e6f7a8b model=m provider=custom platform=telegram history=0 "
                 "msg=\"it's \\\"fine\\\"\"")
         ev = fmt.parse_log_line(line)
         self.assertEqual(ev["fields"]["preview"], 'it\'s "fine"')
@@ -59,12 +59,12 @@ class HermesLogTests(unittest.TestCase):
 
 class MiniYamlTests(unittest.TestCase):
     def test_nested_lists_and_comments(self):
-        text = ('model:\n  default: "qwen3.6:35b-a3b"   # active model\n  base_url: http://h:11434/v1\n'
-                'custom_providers:\n  - name: Host-PC\n    base_url: http://h:11434/v1\n  - plain\n'
+        text = ('model:\n  default: "llama3.1:8b"   # active model\n  base_url: http://h:11434/v1\n'
+                'custom_providers:\n  - name: lab-server\n    base_url: http://h:11434/v1\n  - plain\n'
                 'note: "a # b"\n')
         flat = flatten(text)
-        self.assertEqual(flat["model.default"], "qwen3.6:35b-a3b")
-        self.assertEqual(flat["custom_providers[0].name"], "Host-PC")
+        self.assertEqual(flat["model.default"], "llama3.1:8b")
+        self.assertEqual(flat["custom_providers[0].name"], "lab-server")
         self.assertEqual(flat["custom_providers[1]"], "plain")
         self.assertEqual(flat["note"], "a # b")
 

@@ -47,7 +47,7 @@ class CarverTests(unittest.TestCase):
             noise(3000),
             b"# 2026-10-26 20:53:21.000000\n+rm -rf the old project folder\n+and the second line\n",
             noise(7000),
-            b'{"model":"qwen3.6:35b-a3b","messages":[{"role": "user", "content": "find my ex\\u2019s new address"},'
+            b'{"model":"llama3.1:8b","messages":[{"role": "user", "content": "find my ex\\u2019s new address"},'
             b'{"role":"assistant","content":"","tool_calls":[{"id":"call_9","type":"function","function":'
             b'{"name": "web_search", "arguments": "{\\"query\\": \\"address lookup\\"}"}}]}]}',
             noise(4096),
@@ -58,7 +58,7 @@ class CarverTests(unittest.TestCase):
         with open(self.image, "wb") as fh:
             fh.write(blob)
         self.ctx = ParseContext(source=RawDirSource(d, original_root="/"), workspace=d)
-        self.ctx.tz = LocalTime.from_spec("+08:00", "test")
+        self.ctx.tz = LocalTime.from_spec("-05:00", "test")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -71,7 +71,7 @@ class CarverTests(unittest.TestCase):
         self.assertTrue(all(r.provenance == "carved_swap" for r in records))
         log = next(r for r in records if r.artifact_type == "log_event")
         self.assertEqual((log.session_id, log.tool_name, log.timestamp_utc),
-                         (SID, "terminal", "2026-10-26T12:53:21.000000Z"))
+                         (SID, "terminal", "2026-10-27T01:53:21.000000Z"))
         hist = next(r for r in records if r.artifact_type == "prompt_history")
         self.assertEqual(hist.content, "rm -rf the old project folder\nand the second line")
         chat = [r for r in records if r.artifact_type == "message" and r.content == "find my ex’s new address"]

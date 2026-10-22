@@ -19,6 +19,7 @@ from .context import ParseContext
 from .inputs import open_input
 from .output import ensure_dir, write_csv, write_json, write_jsonl
 from .redact import Redactor
+from .report import write_readme
 from .schema import SCHEMA_VERSION, assign_ids
 from . import system
 from .timeutil import LocalTime, tz_from_rfc2822
@@ -79,7 +80,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             ctx.tz = LocalTime.from_spec(tz, "command line")
             ctx.tz_explicit = True
             if ctx.tz is None:
-                raise SystemExit(f"unknown time zone {tz!r} (use an IANA name such as Asia/Singapore, or +08:00)")
+                raise SystemExit(f"unknown time zone {tz!r} (use an IANA name such as Europe/London, "
+                                 f"or an offset such as -05:00)")
         else:
             ctx.tz = collected_timezone(source)
 
@@ -123,6 +125,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         write_jsonl(records, os.path.join(out_dir, "records.jsonl"))
         write_csv(records, os.path.join(out_dir, "records.csv"))
         write_json(summary, os.path.join(out_dir, "summary.json"))
+        write_readme(summary, os.path.join(out_dir, "README.md"))
         return summary
     finally:
         if not keep_workspace and not workspace:

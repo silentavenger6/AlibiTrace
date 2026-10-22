@@ -143,6 +143,8 @@ def discover_homes(ctx: ParseContext) -> list:
                        and n != ".hermes_history"]
         if posixpath.join(h, ".hermes") not in candidates:
             candidates.append(posixpath.join(h, ".hermes"))
+    if getattr(src, "hermes_root", None):
+        candidates.insert(0, src.hermes_root)
     candidates += ctx.extra_hermes_homes
     for cand in candidates:
         if cand in homes or not src.isdir(cand):

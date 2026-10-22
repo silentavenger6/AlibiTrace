@@ -22,12 +22,14 @@ PRUNE_ANYWHERE = {"node_modules", "site-packages", "__pycache__", ".git"}
 PRUNE_UNDER_HERMES = {"hermes-agent", "tools", "installs"}
 PRUNE_UNDER_HERMES_CACHE = {"uv", "partials"}
 
-_HOME_RE = re.compile(r"(/(?:home/[^/\s'\"\\]+|root|Users/[^/\s'\"\\]+)/\.hermes)(?=[/'\"\s]|$)")
+# ~/.hermes, or a suffixed home such as ~/.hermes-work (HERMES_DATA_DIR_SUFFIX)
+_HOME_RE = re.compile(r"(/(?:home/[^/\s'\"\\]+|root|Users/[^/\s'\"\\]+)/\.hermes[\w.\-]*)(?=[/'\"\s]|$)")
 
 
 def looks_like_hermes_home(path: str) -> bool:
+    """A copied Hermes home, whatever the copy is called."""
     names = set(os.listdir(path)) if os.path.isdir(path) else set()
-    return os.path.basename(os.path.normpath(path)) == ".hermes" or (
+    return os.path.basename(os.path.normpath(path)).startswith(".hermes") or (
         "state.db" in names and ("config.yaml" in names or "logs" in names)
     )
 
@@ -79,6 +81,8 @@ class RawDirSource(EvidenceSource):
         elif original_root is not None and original_root.rstrip("/") != "":
             self.mode = "mapped"
         self.original_root = (original_root or "/").rstrip("/") or "/"
+        # When INPUT is itself a copied Hermes home, parse it whatever it (or its original) is named.
+        self.hermes_root = self.original_root if self.mode == "hermes_home" else None
         self.host = None
 
     def local_path(self, original: str) -> Optional[str]:

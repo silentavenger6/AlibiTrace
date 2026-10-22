@@ -4,6 +4,7 @@ time zone alignment, redaction and the shared record schema."""
 import io
 import json
 import os
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -12,11 +13,12 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
 
-from build_fixtures import (GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG,  # noqa: E402
+from build_fixtures import (BASE_URL, GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG, T0,  # noqa: E402
                             build_hermes_home)
 
 from alibitrace.pipeline import run  # noqa: E402
 from alibitrace.schema import ARTIFACT_TYPES, ATTRIBUTIONS, PROVENANCES, json_schema  # noqa: E402
+from alibitrace.timeutil import epoch_to_iso  # noqa: E402
 
 
 def load(out):
@@ -118,10 +120,21 @@ class PipelineTests(unittest.TestCase):
         env = [r for r in self.records if r["artifact_type"] == "config" and r["extra"].get("kind") == ".env"]
         self.assertEqual(env[0]["extra"]["active"][0]["key"], "TELEGRAM_BOT_TOKEN")
 
+    def test_output_readme_describes_the_run(self):
+        with open(os.path.join(self.out, "README.md"), encoding="utf-8") as fh:
+            readme = fh.read()
+        self.assertIn("not the evidence itself", readme)
+        self.assertIn("/home/tester/.hermes", readme)
+        self.assertIn("+08:00", readme)
+        self.assertIn(f"| Records | {len(self.records)} |", readme)
+        self.assertIn("Review these for prompt injection", readme)
+        self.assertIn("`recovered_stale_page`", readme)
+        self.assertNotIn("AAAAAAAAAAAAAAAAAAAA", readme)
+
     def test_maintenance_and_config(self):
         self.assertTrue(any(r["artifact_type"] == "maintenance" for r in self.records))
         cfg = [r for r in self.records if r["artifact_type"] == "config" and r["extra"].get("kind") == "config.yaml"]
-        self.assertEqual(cfg[0]["extra"]["settings"]["model.base_url"], "http://192.168.59.1:11434/v1")
+        self.assertEqual(cfg[0]["extra"]["settings"]["model.base_url"], BASE_URL)
 
     def test_uac_archive_input(self):
         """The same evidence packed the way UAC packs it gives the same attribution."""
@@ -143,6 +156,55 @@ class PipelineTests(unittest.TestCase):
         term = calls(records, S_INJECT, "terminal")[0]
         self.assertEqual((term["attribution"], term["trigger_is_external_content"]), ("autonomous", True))
         self.assertTrue(term["source_file"].startswith("[root]/home/tester/.hermes/"))
+
+
+class OtherMachineTests(unittest.TestCase):
+    """Nothing is tied to one machine's evidence: another user, a suffixed home with a profile,
+    a host clock at UTC-5, another model and endpoint, and a copied home in an arbitrary folder."""
+
+    HOMES = ["/home/alice/.hermes-work", "/home/alice/.hermes-work/profiles/research"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.base = os.path.join(cls.tmp.name, "fs")
+        opts = dict(user="alice", tz_hours=-5, model="mistral:7b", base_url="http://10.20.30.40:8080/v1")
+        build_hermes_home(cls.base, home_rel=".hermes-work", **opts)
+        build_hermes_home(cls.base, home_rel=".hermes-work/profiles/research", **opts)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def check(self, records, summary):
+        self.assertEqual(sorted(h["home"] for h in summary["hermes"]), self.HOMES)
+        for h in summary["hermes"]:
+            self.assertEqual(h["timezone"]["aligned_offset"], "-05:00")
+            self.assertEqual((h["model"], h["endpoint"]), ("mistral:7b", "http://10.20.30.40:8080/v1"))
+        # local log times, converted at UTC-5, line up with the database's UTC times
+        ev = next(r for r in records if r["artifact_type"] == "log_event" and r["tool_name"] == "read_file")
+        self.assertEqual(ev["timestamp_utc"], epoch_to_iso(T0 + 6))
+        term = calls(records, S_INJECT, "terminal")
+        self.assertEqual(len(term), 2)  # one per home
+        for c in term:
+            self.assertEqual((c["attribution"], c["trigger_is_external_content"]), ("autonomous", True))
+            self.assertEqual(c["originating_instruction_text"], INSTRUCTION)
+
+    def test_filesystem_input(self):
+        out = os.path.join(self.tmp.name, "out_fs")
+        run(self.base, out)
+        self.check(*load(out))
+
+    def test_copied_home_in_any_folder(self):
+        copy = os.path.join(self.tmp.name, "any name", "my extract")
+        shutil.copytree(os.path.join(self.base, "home", "alice", ".hermes-work"), copy)
+        out = os.path.join(self.tmp.name, "out_copy")
+        summary = run(copy, out)
+        records, _ = load(out)
+        self.assertEqual(summary["input"]["original_root"], "/home/alice/.hermes-work")
+        self.check(records, summary)
+        self.assertTrue(all(c["source_file"].startswith("my extract/")
+                            for c in calls(records, S_INJECT, "terminal")))
 
 
 if __name__ == "__main__":

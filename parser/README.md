@@ -26,6 +26,7 @@ python -m pytest                                 # 36 tests, all on synthetic da
 | `alibitrace/system/` | Linux installation and execution evidence: shell history, apt/dpkg, systemd units, launchers. |
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
 | `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
+| `alibitrace/report.py` | Writes `README.md` into every output folder: what the run found and how to read the records. |
 | `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
 
 ## Provenance: how a record was obtained

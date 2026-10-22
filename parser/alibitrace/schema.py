@@ -15,49 +15,54 @@ from typing import Any, Optional
 
 SCHEMA_VERSION = "1.0"
 
-ARTIFACT_TYPES = (
-    "session",             # one conversation / agent session
-    "message",             # a conversation turn (user, assistant, system, session_meta)
-    "tool_call",           # an action the agent invoked
-    "tool_result",         # what the action returned
-    "file_operation",      # a file read/written by an action
-    "prompt_history",      # client-side prompt history entry
-    "memory",              # persistent agent memory / persona
-    "config",              # configuration, credentials present, endpoints
-    "config_snapshot",     # a timestamped earlier configuration
-    "install",             # installation / update evidence
-    "execution",           # process, service, gateway or scheduler activity
-    "log_event",           # an application log line tied to agent activity
-    "deletion_indicator",  # evidence that data existed and was removed
-    "maintenance",         # application housekeeping that destroys deleted data
-)
+ARTIFACT_TYPE_HELP = {
+    "session": "one conversation or agent session",
+    "message": "a conversation turn (user, assistant, system)",
+    "tool_call": "an action the agent invoked",
+    "tool_result": "what an action returned",
+    "file_operation": "a file an action read or wrote",
+    "prompt_history": "an entry of the client's prompt history",
+    "memory": "persistent agent memory or persona",
+    "config": "configuration, model endpoints, credentials present (values redacted)",
+    "config_snapshot": "an earlier, timestamped configuration and what changed",
+    "install": "installation or update evidence",
+    "execution": "process, service, gateway or scheduler activity",
+    "log_event": "an application log line tied to agent activity",
+    "deletion_indicator": "evidence that data existed and was removed",
+    "maintenance": "application housekeeping that destroys deleted data",
+}
 
 # How the record was obtained, roughly from most to least reliable.
-PROVENANCES = (
-    "intact",                # read through the application's storage as it stands
-    "recovered_wal",         # row version found only in a SQLite write-ahead-log frame
-    "recovered_stale_page",  # row in a main-database page that the WAL supersedes
-    "recovered_freelist",    # row in a freed database page
-    "recovered_freeblock",   # (partial) row carved from free space inside a page
-    "log_only",              # reconstructed from application logs, no stored copy
-    "carved_swap",           # carved from a swap file or partition
-    "carved_unallocated",    # carved from unallocated disk space
-)
+PROVENANCE_HELP = {
+    "intact": "read from the application's storage as it stands",
+    "recovered_wal": "a row version found only in a SQLite write-ahead-log frame (deleted or changed since)",
+    "recovered_stale_page": "a row in a main-database page that the write-ahead log has since replaced",
+    "recovered_freelist": "a row in a database page freed by a delete",
+    "recovered_freeblock": "a row carved from free space inside a page; often partial, row id lost",
+    "log_only": "reconstructed from application logs; no stored copy survives",
+    "carved_swap": "carved from a swap file or partition",
+    "carved_unallocated": "carved from unallocated disk space",
+}
 
-ATTRIBUTIONS = (
-    "user_requested",  # the action answered the instruction directly
-    "autonomous",      # the agent chose it while pursuing an instruction (after tool output)
-    "scheduled",       # started by a scheduler (cron, kanban) rather than a person
-    "unattributed",    # no originating instruction could be matched
-)
+ATTRIBUTION_HELP = {
+    "user_requested": "made in the agent's first turn after the user's instruction",
+    "autonomous": "chosen by the agent after reading a tool result, or in a turn the agent started itself",
+    "scheduled": "started by a scheduler (cron, kanban) rather than a person",
+    "unattributed": "no originating instruction could be matched",
+}
 
-ATTRIBUTION_BASES = (
-    "db_link",           # instruction and action linked through stored ids/order
-    "log_link",          # instruction comes from an application log line
-    "time_window",       # matched by time only
-    "recovered_prompt",  # instruction was recovered or carved after deletion
-    "delegation",        # inherited from a parent session that delegated the work
-)
+ATTRIBUTION_BASIS_HELP = {
+    "db_link": "instruction and action are both stored rows",
+    "log_link": "the instruction comes from an application log line",
+    "time_window": "matched by time only",
+    "recovered_prompt": "the instruction was recovered or carved after deletion",
+    "delegation": "inherited from the parent session that delegated the work",
+}
+
+ARTIFACT_TYPES = tuple(ARTIFACT_TYPE_HELP)
+PROVENANCES = tuple(PROVENANCE_HELP)
+ATTRIBUTIONS = tuple(ATTRIBUTION_HELP)
+ATTRIBUTION_BASES = tuple(ATTRIBUTION_BASIS_HELP)
 
 
 @dataclass
@@ -165,10 +170,14 @@ def json_schema() -> dict:
         else:
             spec = dict(_JSON_TYPES["str"])
         props[f.name] = spec
-    props["artifact_type"] = {"enum": list(ARTIFACT_TYPES)}
-    props["provenance"] = {"enum": list(PROVENANCES)}
-    props["attribution"] = {"enum": list(ATTRIBUTIONS) + [None]}
-    props["attribution_basis"] = {"enum": list(ATTRIBUTION_BASES) + [None]}
+    def described(help_map: dict, nullable: bool = False) -> dict:
+        return {"enum": list(help_map) + ([None] if nullable else []),
+                "description": "; ".join(f"{k}: {v}" for k, v in help_map.items())}
+
+    props["artifact_type"] = described(ARTIFACT_TYPE_HELP)
+    props["provenance"] = described(PROVENANCE_HELP)
+    props["attribution"] = described(ATTRIBUTION_HELP, nullable=True)
+    props["attribution_basis"] = described(ATTRIBUTION_BASIS_HELP, nullable=True)
     props["app"] = {"type": "string"}
     props["record_id"] = {"type": "string"}
     return {

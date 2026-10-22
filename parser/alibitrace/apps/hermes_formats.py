@@ -1,7 +1,7 @@
 """Hermes Agent on-disk text formats, shared by the parser and the carver.
 
 Log lines (hermes_logging.py) look like:
-    2026-10-18 20:12:01,070 INFO [20261018_201159_33337c85] agent.turn_context: conversation turn: ...
+    2026-01-05 09:30:00,123 INFO [20260105_093000_1a2b3c4d] agent.turn_context: conversation turn: ...
 The [session_id] tag is present on every line written while an agent turn runs.
 The turn-start line logs the first 80 characters of the user's message
 (agent/turn_context.py), plus "origin=<fork>" for background/side turns.
