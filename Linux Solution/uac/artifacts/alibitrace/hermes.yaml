@@ -26,6 +26,14 @@ artifacts:
     exclude_nologin_users: true
     output_file: hermes.bodyfile.txt
   -
+    description: Record MAC(B) timestamps (no file copies) of the Hermes source checkout and bundled runtimes excluded above, to show packages the agent installed or code it changed.
+    supported_os: [linux, macos]
+    collector: stat
+    path: %user_home%/.hermes*/hermes-agent %user_home%/.hermes*/tools
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_file: hermes_runtime.bodyfile.txt
+  -
     description: Hash Hermes Agent files for integrity verification.
     supported_os: [linux, macos]
     collector: hash

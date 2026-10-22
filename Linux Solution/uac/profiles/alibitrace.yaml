@@ -11,6 +11,9 @@ artifacts:
   - files/system/systemd.yaml
   - files/system/etc.yaml
   - files/system/user_accounts.yaml
+  # System-wide MAC(B) timeline (stat only, no copies): effects of the agent's
+  # terminal/execute_code tool calls outside the Hermes home.
+  - bodyfile/bodyfile.yaml
   # Live state at collection time.
   - live_response/process/ps.yaml
   - live_response/process/lsof.yaml

@@ -64,11 +64,11 @@ What the `alibitrace` profile collects:
 
 | Artifact | Contents |
 |---|---|
-| `alibitrace/hermes.yaml` | Every Hermes home (`~/.hermes`, profiles): databases with `-wal`/`-shm`, rotated logs, prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway/runtime state. Also a bodyfile with original MACB times, file hashes, and a search for relocated homes (`HERMES_HOME`). |
+| `alibitrace/hermes.yaml` | Every Hermes home (`~/.hermes`, profiles): databases with `-wal`/`-shm`, rotated logs, prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway/runtime state. Also a bodyfile with original MACB times, file hashes, and a search for relocated homes (`HERMES_HOME`). The excluded source checkout and runtimes (`hermes-agent/`, `tools/`) get timestamps only (`hermes_runtime.bodyfile.txt`), which show packages the agent installed or code it changed. |
 | `alibitrace/hermes_execution.yaml` | Launchers, desktop entries, journal entries of the `hermes-gateway` service and of `hermes` processes (JSON), running processes, connections to the model backend (e.g. Ollama on :11434). |
 | `alibitrace/swap.yaml` | `/swap.img`, `/swapfile`, other active swap files, swap partitions (`dd`, gzip). |
 | `alibitrace/system_context.yaml` | `date -R`, time zone and host name: Hermes logs are in local time, `state.db` in UTC. |
-| UAC built-ins | Shell history, `/var/log` (apt/dpkg), the journal, systemd units, `/etc`, users, processes, sockets. |
+| UAC built-ins | Shell history, `/var/log` (apt/dpkg), the journal, systemd units, `/etc`, users, processes, sockets, and a system-wide bodyfile (`bodyfile/bodyfile.txt`, timestamps of every file, no copies) for the effects of the agent's commands outside its home. |
 
 UAC does not collect unallocated space. Take it from a disk image as in 1b (`blkls -A`) and pass it with `--unallocated`.
 
