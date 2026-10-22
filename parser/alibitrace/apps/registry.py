@@ -1,0 +1,27 @@
+"""Small explicit adapter registry; no plugins or evidence-driven imports."""
+from dataclasses import dataclass
+
+
+@dataclass
+class Discovery:
+    files: list
+    databases: list
+    roots: list
+
+
+def adapters(selection):
+    from . import hermes, ollama
+    registry = {"hermes": hermes, "ollama": ollama}
+    if selection == "all":
+        return list(registry.items())
+    if selection not in registry:
+        raise ValueError(f"unknown application {selection!r}")
+    return [(selection, registry[selection])]
+
+
+def discover(name, module, ctx):
+    if name == "hermes":
+        roots = module.discover_homes(ctx)
+        return Discovery(sorted({p for root in roots for p in ctx.source.walk(root)}),
+                         [root + "/state.db" for root in roots], roots)
+    return module.discover(ctx)

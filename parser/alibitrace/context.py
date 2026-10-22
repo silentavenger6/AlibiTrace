@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -27,6 +28,11 @@ class ParseContext:
     summary: dict = field(default_factory=dict)
     extra_hermes_homes: list = field(default_factory=list)
     signatures: dict = field(default_factory=dict)  # live table signatures for the carver
+    ollama_homes: list = field(default_factory=list)
+    ollama_desktop_dirs: list = field(default_factory=list)
+    ollama_model_roots: list = field(default_factory=list)
+    output_dir: Optional[str] = None
+    extract_attachments: bool = False
 
     def warn(self, message: str) -> None:
         log.warning(message)
@@ -38,6 +44,10 @@ class ParseContext:
 
     def subdir(self, *parts: str) -> str:
         path = os.path.join(self.workspace, *parts)
+        base = Path(self.workspace).resolve()
+        destination = Path(path).resolve()
+        if destination != base and base not in destination.parents:
+            raise ValueError("working-copy directory escapes the workspace")
         os.makedirs(path, exist_ok=True)
         return path
 

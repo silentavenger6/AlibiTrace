@@ -29,6 +29,8 @@ def _cell(value) -> str:
     text = str(value)
     if len(text) > CSV_CELL_LIMIT:
         text = text[:CSV_CELL_LIMIT] + " [truncated in CSV; see records.jsonl]"
+    if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
+        text = "'" + text
     return text
 
 

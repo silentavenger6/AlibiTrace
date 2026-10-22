@@ -13,10 +13,12 @@ from typing import Optional
 
 from . import __version__
 from .apps import hermes
+from .apps.registry import adapters, discover
 from .attribution import attribute
 from .carve.carver import carve_all
 from .context import ParseContext
 from .inputs import open_input
+from .foundation import inventory, require_separate_paths
 from .output import ensure_dir, write_csv, write_json, write_jsonl
 from .redact import Redactor
 from .report import write_readme
@@ -68,14 +70,25 @@ def _sha256_file(path: str) -> str:
 def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[list] = None,
         unallocated: Optional[list] = None, show_secrets: bool = False, recover: bool = True,
         carve: bool = True, workspace: Optional[str] = None, keep_workspace: bool = False,
-        original_root: Optional[str] = None) -> dict:
+        original_root: Optional[str] = None, input_format: str = "auto",
+        hermes_homes: Optional[list] = None, scan_only: bool = False, app: str = "all",
+        ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
+        ollama_model_roots: Optional[list] = None, extract_attachments: bool = False) -> dict:
+    require_separate_paths(input_path, out_dir, workspace)
+    selected = adapters(app)
     started = datetime.now(timezone.utc)
     ensure_dir(out_dir)
     ws = workspace or tempfile.mkdtemp(prefix="alibitrace_")
     os.makedirs(ws, exist_ok=True)
     try:
-        source = open_input(input_path, ws, original_root)
+        source = open_input(input_path, ws, original_root, input_format)
         ctx = ParseContext(source=source, workspace=ws, recover=recover, redactor=Redactor(not show_secrets))
+        ctx.extra_hermes_homes += [h.replace("\\", "/").rstrip("/") for h in (hermes_homes or [])]
+        ctx.ollama_homes = [h.replace("\\", "/").rstrip("/") for h in (ollama_homes or [])]
+        ctx.ollama_desktop_dirs = [h.replace("\\", "/").rstrip("/") for h in (ollama_desktop_dirs or [])]
+        ctx.ollama_model_roots = [h.replace("\\", "/").rstrip("/") for h in (ollama_model_roots or [])]
+        ctx.output_dir = out_dir
+        ctx.extract_attachments = extract_attachments
         if tz:
             ctx.tz = LocalTime.from_spec(tz, "command line")
             ctx.tz_explicit = True
@@ -85,20 +98,54 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         else:
             ctx.tz = collected_timezone(source)
 
-        system.prepass(ctx)
-        records = hermes.collect(ctx)
-        if not ctx.summary.get("hermes"):
-            ctx.warn("no Hermes Agent home found in the input (looked for ~/.hermes*, its profiles and "
-                     "HERMES_HOME); check the path, or whether Hermes runs under another user")
-        records += system.collect(ctx)
-        if carve:
+        if source.os != "windows":
+            system.prepass(ctx)
+        discovered = [(name, module, discover(name, module, ctx)) for name, module in selected]
+        manifest = inventory(source, [], ctx.warn,
+                             paths=sorted({p for _, _, spec in discovered for p in spec.files}),
+                             databases=sorted({p for _, _, spec in discovered for p in spec.databases}))
+        manifest["applications"] = {name: {"roots": spec.roots, "application_version": None}
+                                    for name, _, spec in discovered}
+        records = []
+        for name, module, spec in discovered:
+            if not spec.roots:
+                # Auto/all mode stays quiet for absent optional apps when another app is found.
+                if app != "all" or not any(s.roots for _, _, s in discovered):
+                    label = "Hermes Agent home" if name == "hermes" else "Ollama artifacts"
+                    ctx.warn(f"no {label} found in the input; custom paths may need explicit path options")
+            if not scan_only:
+                records += module.collect(ctx)
+        if not scan_only and source.os != "windows":
+            records += system.collect(ctx)
+        if carve and not scan_only:
             records += carve_all(ctx, records, swap or [], unallocated or [])
 
         assign_ids(records)
-        attribution = attribute(records)
+        if source.os == "windows":
+            from .attribution_conservative import attribute_conservative
+            attribution = attribute_conservative([r for r in records if r.app == "hermes"])
+        else:
+            hermes_records = [r for r in records if r.app != "ollama"]
+            attribution = attribute(hermes_records)
+            records = hermes_records + [r for r in records if r.app == "ollama"]
+        from .apps.ollama import link_records
+        attribution["ollama"] = link_records([r for r in records if r.app == "ollama"])
         assign_ids(records)
+        from .correlation import runtime_candidates
+        correlations = runtime_candidates(records)
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))
+
+        # Include OS context sources as well as the scoped application inventory.
+        inventoried = {f["original_path"] for f in manifest["files"]}
+        for record in records:
+            path = record.source_original_path
+            if path and path not in inventoried and source.isfile(path):
+                manifest["files"].append({"original_path": path, "collected_path": source.display_path(path),
+                                          "sha256": source.sha256(path), "size": source.size(path),
+                                          "timestamps": source.file_times(path)})
+                inventoried.add(path)
+        manifest["files"].sort(key=lambda f: f["original_path"])
 
         counts = {"by_artifact_type": {}, "by_provenance": {}, "by_attribution": {}}
         for r in records:
@@ -117,6 +164,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             "timezone": {"used": ctx.tz.description if ctx.tz else "UTC (no evidence)",
                          "method": ctx.tz.method if ctx.tz else None},
             "records": len(records),
+            "selected_applications": [name for name, _ in selected],
+            "correlation": {"candidate_groups": len(correlations), "confirmed_links": 0},
             "counts": counts,
             "attribution": attribution,
             "redactions": ctx.redactor.counts,
@@ -127,6 +176,17 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         }
         write_jsonl(records, os.path.join(out_dir, "records.jsonl"))
         write_csv(records, os.path.join(out_dir, "records.csv"))
+        write_csv(records, os.path.join(out_dir, "timeline.csv"))
+        write_json(manifest, os.path.join(out_dir, "evidence_manifest.json"))
+        write_json(ctx.summary.get("ollama_metadata_requests", []), os.path.join(out_dir, "metadata_requests.json"))
+        with open(os.path.join(out_dir, "correlations.jsonl"), "w", encoding="utf-8") as fh:
+            import json
+            for group in correlations:
+                fh.write(json.dumps(group) + "\n")
+        with open(os.path.join(out_dir, "errors.jsonl"), "w", encoding="utf-8") as fh:
+            import json
+            for warning in ctx.warnings:
+                fh.write(json.dumps({"severity": "warning", "message": warning}) + "\n")
         write_json(summary, os.path.join(out_dir, "summary.json"))
         write_readme(summary, os.path.join(out_dir, "README.md"))
         return summary

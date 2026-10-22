@@ -159,6 +159,17 @@ def render(summary: dict) -> str:
                    f"record(s); hits {c['hits']}; {c['duplicates']} already known")
     if summary.get("carving"):
         out.append("")
+    if summary.get("ollama"):
+        out += ["## Ollama evidence", "",
+                "Desktop conversations, CLI input history, runtime logs and model inventory are separate sources. "
+                "Application tool records do not prove OS execution. Recorded model presence does not prove use. "
+                "See extra.surface, extra.kind and source locations; request bodies are not invented from access logs.", ""]
+        for store in summary["ollama"]:
+            out.append(f"- `{_cell(store['root'])}`: {store.get('records', 0)} records; "
+                       f"surface {_cell(store.get('surface'))}; schema {_cell(store.get('schema_version'))}")
+        out += ["", "`metadata_requests.json` lists missing referenced metadata for a scoped second acquisition. "
+                "`correlations.jsonl` contains contextual candidates only, with ambiguity retained. "
+                "Neither report establishes a confirmed initiating instruction.", ""]
 
     out += ["## Files", "",
             "| File | What it is |", "|---|---|",
@@ -206,4 +217,12 @@ def render(summary: dict) -> str:
 
 def write_readme(summary: dict, path: str) -> None:
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        if summary.get("input", {}).get("os") == "windows":
+            fh.write("# Windows attribution policy\n\n"
+                     "Tool calls and results are claims recorded by the application, not proof of OS execution. "
+                     "Native relationships are preserved according to each application's schema. "
+                     "Inspect extra.candidate_instruction_id and extra.attribution_status for inferred candidates; "
+                     "originating_instruction_id remains null. Native links pair only the entities actually recorded. "
+                     "The general attribution descriptions below describe the shared Linux engine; "
+                     "Windows uses the conservative policy in summary.json.\n\n")
         fh.write(render(summary))

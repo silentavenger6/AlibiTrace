@@ -11,7 +11,7 @@ artifacts:
     description: Collect Hermes Agent homes (state databases with -wal/-shm, rotated logs, CLI prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway and runtime state, skills, sandboxes), excluding bundled source, runtimes and package caches.
     supported_os: [linux, macos]
     collector: file
-    path: %user_home%/.hermes*
+    path: '%user_home%/.hermes*'
     exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
     file_type: [f]
     ignore_date_range: true
@@ -20,7 +20,7 @@ artifacts:
     description: Record original MAC(B) timestamps of Hermes Agent files as a TSK bodyfile (archived copies keep only mtime).
     supported_os: [linux, macos]
     collector: stat
-    path: %user_home%/.hermes*
+    path: '%user_home%/.hermes*'
     exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
     ignore_date_range: true
     exclude_nologin_users: true
@@ -29,7 +29,7 @@ artifacts:
     description: Record MAC(B) timestamps (no file copies) of the Hermes source checkout and bundled runtimes excluded above, to show packages the agent installed or code it changed.
     supported_os: [linux, macos]
     collector: stat
-    path: %user_home%/.hermes*/hermes-agent %user_home%/.hermes*/tools
+    path: '%user_home%/.hermes*/hermes-agent %user_home%/.hermes*/tools'
     ignore_date_range: true
     exclude_nologin_users: true
     output_file: hermes_runtime.bodyfile.txt
@@ -37,7 +37,7 @@ artifacts:
     description: Hash Hermes Agent files for integrity verification.
     supported_os: [linux, macos]
     collector: hash
-    path: %user_home%/.hermes*
+    path: '%user_home%/.hermes*'
     exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
     file_type: [f]
     ignore_date_range: true

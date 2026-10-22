@@ -1,4 +1,4 @@
-"""Command line: alibitrace parse | carve | schema."""
+"""Command line: alibitrace parse | carve | schema | ui."""
 
 from __future__ import annotations
 
@@ -21,8 +21,13 @@ def _setup_logging(out_dir: str | None, verbose: bool) -> None:
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         handlers.append(logging.FileHandler(os.path.join(out_dir, "parser.log"), encoding="utf-8"))
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+    logger = logging.getLogger("alibitrace")
+    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
+    logger.propagate = False
+    for handler in handlers:
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        handler._alibitrace_cli = True
+        logger.addHandler(handler)
 
 
 def _print_summary(summary: dict, out_dir: str) -> None:
@@ -35,6 +40,9 @@ def _print_summary(summary: dict, out_dir: str) -> None:
         wal = h.get("wal") or {}
         print(f"  hermes    {h['home']}: {h.get('sessions', 0)} sessions, {h.get('messages_live', 0)} messages, "
               f"WAL frames {wal.get('frames', 0)} ({wal.get('stale_frames', 0)} stale), recovered {rec}")
+    for store in summary.get("ollama", []):
+        print(f"  ollama    {store['root']}: {store.get('records', 0)} records "
+              f"({store.get('surface', 'unknown')}, schema {store.get('schema_version')})")
     print(f"  provenance  {c['by_provenance']}")
     print(f"  attribution {c['by_attribution']}")
     for cv in summary.get("carving", []):
@@ -45,13 +53,13 @@ def _print_summary(summary: dict, out_dir: str) -> None:
         print(f"  ... {len(summary['warnings']) - 5} more warnings in summary.json")
 
 
-def main(argv: list | None = None) -> int:
+def _main(argv: list | None = None) -> int:
     ap = argparse.ArgumentParser(prog="alibitrace",
                                  description="LLM-aware parsing, recovery and attribution of local LLM and agent artifacts.")
     ap.add_argument("--version", action="version", version=f"alibitrace {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("parse", help="parse a UAC collection, a mounted image or a copied application home")
+    p = sub.add_parser("parse", help="parse a UAC/KAPE collection, a mounted image or a copied application home")
     p.add_argument("input", help="uac-*.tar.gz, extracted UAC directory, mounted filesystem root, or ~/.hermes copy")
     p.add_argument("-o", "--out", required=True, help="output directory")
     p.add_argument("--tz", help="time zone of the evidence host (IANA name or +HH:MM); default: from the collection")
@@ -59,11 +67,19 @@ def main(argv: list | None = None) -> int:
     p.add_argument("--unallocated", action="append", default=[],
                    help="unallocated-space image to carve, e.g. from `blkls -A` (repeatable)")
     p.add_argument("--original-root", help="on-system path of INPUT when it is a copied directory")
+    p.add_argument("--input-format", choices=("auto", "kape", "rawdir"), default="auto")
+    p.add_argument("--hermes-home", action="append", default=[],
+                   help="original collected Hermes path, e.g. D:/AgentData (repeatable)")
     p.add_argument("--no-recovery", action="store_true", help="skip deleted-row recovery")
     p.add_argument("--no-carve", action="store_true", help="skip carving swap/unallocated images")
     p.add_argument("--show-secrets", action="store_true", help="do not redact credentials in the output")
     p.add_argument("--workspace", help="working directory for evidence copies (default: temporary, deleted)")
     p.add_argument("--keep-workspace", action="store_true")
+    p.add_argument("--app", choices=("hermes", "ollama", "all"), default="all")
+    p.add_argument("--ollama-home", action="append", default=[], help="original .ollama root (repeatable)")
+    p.add_argument("--ollama-desktop", action="append", default=[], help="original Ollama desktop data directory")
+    p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
+    p.add_argument("--extract-attachments", action="store_true", help="export bounded desktop attachment copies")
     p.add_argument("-v", "--verbose", action="store_true")
 
     c = sub.add_parser("carve", help="carve a raw image (swap, unallocated) on its own")
@@ -76,7 +92,51 @@ def main(argv: list | None = None) -> int:
     s = sub.add_parser("schema", help="write the shared record JSON Schema")
     s.add_argument("-o", "--out", default="-")
 
+    from .ui.server import DEFAULT_CASES_DIR, DEFAULT_PORT
+    u = sub.add_parser("ui", help="open the web interface: upload collections and browse the agent's history")
+    u.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on 127.0.0.1 (default {DEFAULT_PORT})")
+    u.add_argument("--cases", default=DEFAULT_CASES_DIR, help=f"where cases are stored (default {DEFAULT_CASES_DIR})")
+    u.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+
+    scan = sub.add_parser("scan", help="inventory selected application files without parsing content")
+    scan.add_argument("input")
+    scan.add_argument("-o", "--out", required=True)
+    scan.add_argument("--input-format", choices=("auto", "kape", "rawdir"), default="auto")
+    scan.add_argument("--hermes-home", action="append", default=[])
+    scan.add_argument("--app", choices=("hermes", "ollama", "all"), default="all")
+    scan.add_argument("--ollama-home", action="append", default=[])
+    scan.add_argument("--ollama-desktop", action="append", default=[])
+    scan.add_argument("--ollama-models", action="append", default=[])
+    v = sub.add_parser("validate", help="validate report schema, identities and manifest source hashes")
+    v.add_argument("input", help="AlibiTrace output directory")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "ui":
+        from .ui.server import serve
+        return serve(args.cases, args.port, open_browser=not args.no_browser)
+
+    if args.cmd == "validate":
+        from .foundation import validate_output
+        result = validate_output(args.input)
+        print(json.dumps(result, indent=2))
+        return 0 if result["valid"] else 1
+
+    if args.cmd == "scan":
+        from .foundation import require_separate_paths
+        from .pipeline import run
+        try:
+            require_separate_paths(args.input, args.out)
+            _setup_logging(args.out, False)
+            summary = run(args.input, args.out, input_format=args.input_format,
+                          hermes_homes=args.hermes_home, scan_only=True, app=args.app,
+                          ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
+                          ollama_model_roots=args.ollama_models)
+        except (OSError, ValueError) as exc:
+            print(f"alibitrace: {exc}", file=sys.stderr)
+            return 2
+        _print_summary(summary, args.out)
+        return 0
 
     if args.cmd == "schema":
         from .schema import dump_json_schema, json_schema
@@ -93,11 +153,20 @@ def main(argv: list | None = None) -> int:
                   "  or a Hermes home folder (~/.hermes by default; another user's home needs sudo).",
                   file=sys.stderr)
             return 2
+        from .foundation import require_separate_paths
+        try:
+            require_separate_paths(args.input, args.out, args.workspace)
+        except ValueError as exc:
+            print(f"alibitrace: {exc}", file=sys.stderr)
+            return 2
         _setup_logging(args.out, args.verbose)
         from .pipeline import run
         summary = run(args.input, args.out, tz=args.tz, swap=args.swap, unallocated=args.unallocated,
                       show_secrets=args.show_secrets, recover=not args.no_recovery, carve=not args.no_carve,
-                      workspace=args.workspace, keep_workspace=args.keep_workspace, original_root=args.original_root)
+                      workspace=args.workspace, keep_workspace=args.keep_workspace, original_root=args.original_root,
+                      input_format=args.input_format, hermes_homes=args.hermes_home, app=args.app,
+                      ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
+                      ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments)
         _print_summary(summary, args.out)
         return 0
 
@@ -123,6 +192,21 @@ def main(argv: list | None = None) -> int:
         print(json.dumps(stats, indent=2))
         return 0
     return 1
+
+
+def main(argv: list | None = None) -> int:
+    try:
+        return _main(argv)
+    except (OSError, ValueError) as exc:
+        print(f"alibitrace: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        logger = logging.getLogger("alibitrace")
+        for handler in list(logger.handlers):
+            if getattr(handler, "_alibitrace_cli", False):
+                logger.removeHandler(handler)
+                handler.close()
+        logger.propagate = True
 
 
 if __name__ == "__main__":

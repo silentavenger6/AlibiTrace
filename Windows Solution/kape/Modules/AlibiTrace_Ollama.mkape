@@ -1,0 +1,16 @@
+Description: AlibiTrace Ollama desktop CLI runtime and model evidence processing
+Category: AlibiTrace
+Author: AlibiTrace
+Version: 1.0
+Id: cd5e3473-ebd6-4670-8933-be2208353769
+ExportFormat: csv
+Processors:
+    -
+        Executable: AlibiTrace\AlibiTrace.exe
+        CommandLine: parse "%sourceDirectory%" --out "%destinationDirectory%" --input-format kape --app ollama --no-carve
+        ExportFormat: csv
+# Documentation
+# Deploy executable to KAPE\Modules\bin\AlibiTrace\AlibiTrace.exe.
+# This default module discovers default roots only; customize --ollama-models
+# for already collected nondefault model stores. VM runtime validation pending.
+

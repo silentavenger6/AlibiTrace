@@ -1,0 +1,23 @@
+Description: AlibiTrace Ollama desktop conversation database and configuration
+Author: AlibiTrace
+Version: 1.0
+Id: 2afb4bb8-ee1c-48ca-b80e-15873162de46
+RecreateDirectories: true
+Targets:
+    -
+        Name: Ollama desktop SQLite database and sidecars
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\Ollama\
+        Recursive: false
+        FileMask: 'db.sqlite*'
+    -
+        Name: Ollama desktop legacy configuration
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\Ollama\
+        Recursive: false
+        FileMask: 'config.json'
+# Documentation
+# https://github.com/ollama/ollama/tree/v0.40.8/app/store
+# Scope: desktop chat store, not proof that all external API requests are retained.
+# File-copy consistency and KAPE path recreation require VM validation.
+

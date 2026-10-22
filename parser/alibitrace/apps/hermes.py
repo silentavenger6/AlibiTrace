@@ -139,6 +139,11 @@ def discover_homes(ctx: ParseContext) -> list:
     homes = []
     candidates = []
     for h in getattr(src, "home_dirs", lambda: [])():
+        if src.os == "windows":
+            local = posixpath.join(h, "AppData/Local")
+            candidates += [posixpath.join(local, n) for n in src.listdir(local)
+                           if n.casefold() == "hermes" or n.casefold().startswith("hermes-")]
+            continue
         candidates += [posixpath.join(h, n) for n in src.listdir(h) if n.startswith(".hermes")
                        and n != ".hermes_history"]
         if posixpath.join(h, ".hermes") not in candidates:
@@ -250,10 +255,10 @@ class HermesHome:
             conn = sqlite3.connect(live_db)
             conn.row_factory = sqlite3.Row
             self._read_state(conn, db_path)
-            if self.ctx.recover:
+            if self.ctx.recover and not self.summary.get("unsupported_schema"):
                 self._recover(conn, db_bytes, wal_bytes)
         except sqlite3.DatabaseError as exc:
-            self.ctx.warn(f"{db_path}: cannot open with SQLite ({exc}); trying recovery only")
+            self.ctx.warn(f"{db_path}: cannot parse with SQLite ({exc}); database parsing stopped")
             self.summary["state_db_error"] = str(exc)
             return
         finally:
@@ -271,6 +276,17 @@ class HermesHome:
                 return default
 
         self.summary["schema_version"] = scalar("SELECT max(version) FROM schema_version")
+        version = self.summary["schema_version"]
+        if version != 31:
+            self.ctx.warn(f"{db_path}: untested Hermes schema version {version!r}; "
+                          "only synthetic schema 31 is regression-tested")
+        for table, required in (("sessions", {"id", "source", "started_at"}),
+                                ("messages", {"id", "session_id", "role", "content", "timestamp"})):
+            columns = {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+            if not required <= columns:
+                self.ctx.warn(f"{db_path}: unsupported {table} layout; missing {sorted(required - columns)}")
+                self.summary["unsupported_schema"] = True
+                return
         sig = table_signature(conn, "messages", *RECOVERY_TABLES["messages"])
         if sig is not None:
             self.ctx.signatures.setdefault("hermes.messages", sig)
@@ -383,7 +399,8 @@ class HermesHome:
             "source", "user_id", "chat_id", "chat_type", "display_name", "parent_session_id", "ended_at",
             "end_reason", "message_count", "tool_call_count", "api_call_count", "input_tokens", "output_tokens",
             "reasoning_tokens", "cwd", "git_repo_root", "git_branch", "title", "billing_provider",
-            "billing_base_url", "estimated_cost_usd", "last_activity_description", "profile_name") if d.get(k) is not None}
+            "billing_base_url", "estimated_cost_usd", "last_activity_description", "profile_name",
+            "system_prompt_hash") if d.get(k) is not None}
         if d.get("ended_at"):
             extra["ended_utc"] = epoch_to_iso(d["ended_at"])
         if d.get("last_activity_at"):
@@ -1047,6 +1064,11 @@ def collect(ctx: ParseContext) -> list:
     ctx.summary.setdefault("hermes", [])
     for home in homes:
         h = HermesHome(ctx, home)
-        records += h.parse()
+        try:
+            records += h.parse()
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.DatabaseError) as exc:
+            ctx.warn(f"{home}: parsing stopped ({type(exc).__name__}: {exc})")
+            h.summary["error"] = str(exc)
+            records += h.records
         ctx.summary["hermes"].append(h.summary)
     return records

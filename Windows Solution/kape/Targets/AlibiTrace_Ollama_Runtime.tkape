@@ -1,0 +1,68 @@
+Description: AlibiTrace Ollama CLI history logs configuration and model manifests
+Author: AlibiTrace
+Version: 1.0
+Id: 88ca7a6a-b0dc-42cb-94d4-1f5b847d9178
+RecreateDirectories: true
+Targets:
+    -
+        Name: Ollama application logs and rotations
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\Ollama\
+        Recursive: false
+        FileMask: 'app.log*'
+    -
+        Name: Ollama server logs and rotations
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\Ollama\
+        Recursive: false
+        FileMask: 'server.log*'
+    -
+        Name: Ollama upgrade logs and rotations
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\Ollama\
+        Recursive: false
+        FileMask: 'upgrade.log*'
+    -
+        Name: Ollama CLI history
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\
+        Recursive: false
+        FileMask: 'history'
+    -
+        Name: Ollama temporary CLI history
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\
+        Recursive: false
+        FileMask: 'history.tmp'
+    -
+        Name: Ollama server JSON configuration
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\
+        Recursive: false
+        FileMask: 'server.json'
+    -
+        Name: Ollama legacy root JSON configuration
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\
+        Recursive: false
+        FileMask: 'config.json'
+    -
+        Name: Ollama legacy model manifests
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\models\manifests\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Ollama v2 model manifest references
+        Category: Applications
+        Path: C:\Users\%user%\.ollama\models\manifests-v2\
+        Recursive: true
+        FileMask: '*'
+# Documentation
+# https://docs.ollama.com/windows
+# https://github.com/ollama/ollama/tree/v0.40.8/manifest
+# Does not recursively acquire model blobs or application binaries.
+# Custom model roots need separately scoped targets and --ollama-models.
+# Generate a bounded second-pass target from metadata_requests.json when needed.
+# Preserve link metadata; test reparse-point behavior with the installed KAPE build.
+

@@ -3,7 +3,6 @@
 Linux Solution/hermes project/
 Windows Solution/*/evidence/
 *.zip
-*.tar.gz
 *.tgz
 *.raw
 *.img
@@ -24,3 +23,5 @@ __pycache__/
 build/
 dist/
 .venv/
+.test-tmp/
+.build-deps/

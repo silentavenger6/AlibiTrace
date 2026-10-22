@@ -1,5 +1,19 @@
 # AlibiTrace parser (shared by the Linux and Windows components)
 
+Windows/KAPE integration is now available through `inputs/kape.py`. Windows-only
+definitions, tests, build scripts and validation status are in
+`../Windows Solution/README.md`. The shared record schema remains version 1.0.
+Windows uses a conservative attribution policy: native call/result IDs are
+linked, while preceding prompts remain labelled candidates. Linux retains its
+existing engine described below. VM/KAPE acquisition validation is pending.
+
+Ollama desktop SQLite (source-derived schema 19), CLI history, logs and model
+metadata are available with `--app ollama`; `--app all` is the default. The
+shared schema remains 1.0 and tool version is 0.2.0. Windows acquisition profiles,
+controlled fixtures, synthetic scoring and held release-validation steps are in
+`../Windows Solution/docs/ollama_validation.md`. No live Ollama calls or model
+execution occur during parsing. Referenced model weights are excluded by default.
+
 The parser turns a collection of local LLM and agent artifacts into one uniform set of records. For each application's storage format it does three things:
 
 - **Reads the intact data:** conversations, prompts, tool calls, configuration and agent activity.
@@ -9,11 +23,27 @@ The parser turns a collection of local LLM and agent artifacts into one uniform 
 It uses Python 3.10+ and the standard library only, so it runs unchanged on an Ubuntu target and on a Windows workstation. Tests need `pytest` (and `pyyaml` for the UAC file checks).
 
 ```bash
+python -m alibitrace ui                          # web interface: upload collections, browse the agent's history
 python -m alibitrace parse <input> -o out/      # UAC archive/dir, mounted root, or app folder
 python -m alibitrace carve swap.img -o out/      # carve one raw image on its own
 python -m alibitrace schema -o record.schema.json
-python -m pytest                                 # 36 tests, all on synthetic data
+python -m pytest                                 # 49 tests, all on synthetic data (python -m unittest discover -s tests also works)
 ```
+
+## Web interface
+
+`python -m alibitrace ui` starts a local server at http://127.0.0.1:8765 and opens it in the browser. Upload a UAC collection (`.tar.gz`, `.tgz`, `.tar` or `.zip`). It's parsed in the background with the same pipeline as `parse`, and then shows:
+
+- **Overview:** sessions, prompts, replies, actions, why the agent acted (attribution), tools used, recovered data, hash checks, warnings and downloads of the parser output.
+- **Conversations:** each session in order. That includes the system prompt it ran under, every prompt, the model's thinking, its replies (formatted, or raw text) and each tool call with its arguments, output, attribution and file operations. Optionally it also shows the agent log and system events in between.
+- **Actions:** every tool call in one table, with filters for tool, attribution, session, source and "after external content", plus CSV export.
+- **Timeline:** every record from every source in time order, filterable by type.
+
+Every record opens an inspector with all its fields, its source (file, SQLite row, WAL frame, hash), the links to the instruction and tool result that led to it, and a link that reopens it (`#/case/<id>/record/<record id>`). Times switch between the evidence host's time zone and UTC.
+
+Options: `--port` (default 8765), `--cases DIR` (default `~/alibitrace-cases`), `--no-browser`. Each case is a folder there: `case.json`, `evidence/` (the upload, unchanged, with its SHA-256 in `case.json`) and `out/` (the same files `parse` writes). Cases hold evidence and, unless redacted, credentials, so keep that folder off shared drives and out of git.
+
+The server listens on 127.0.0.1 only, makes no outside requests (no CDNs or web fonts), refuses requests addressed to any other host name, and needs an `X-AlibiTrace` header on every upload or delete, so another website open in the same browser can't drive it. Evidence text is never rendered as HTML.
 
 ## Layout
 
@@ -27,6 +57,7 @@ python -m pytest                                 # 36 tests, all on synthetic da
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
 | `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
 | `alibitrace/report.py` | Writes `README.md` into every output folder: what the run found and how to read the records. |
+| `alibitrace/ui/` | The web interface: `server.py` (cases, uploads, background parsing, API) and `static/` (the page, standard library and plain JavaScript only). |
 | `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
 
 ## Provenance: how a record was obtained
@@ -55,4 +86,4 @@ python -m pytest                                 # 36 tests, all on synthetic da
 ## Adding an application or the Windows input
 
 - **New application:** add `apps/<name>.py` with `collect(ctx) -> list[Record]` and call it in `pipeline.py`. SQLite stores reuse `sqlite.recover.recover()` with a table→validator map. If the app writes logs, emit `log_event` records with `extra.log_kind` in `turn_start`, `tool` or `turn_end`, and attribution will use them.
-- **KAPE input:** implement `inputs/kape.py` with `local_path(original)`, `display_path()`, `home_dirs()` and collection metadata, then select it in `inputs/open_input()`. Hermes keeps the same files on Windows, but in `%LOCALAPPDATA%\hermes` (plus any `HERMES_DATA_DIR_SUFFIX`) rather than `~/.hermes`, per `hermes_constants.py`. Add that location to `discover_homes()`; `apps/hermes.py` and everything after it is shared.
+- **KAPE input:** `inputs/kape.py` reads recreated drive folders, selected automatically or with `--input-format kape`. Hermes discovery includes `%LOCALAPPDATA%\hermes*`, profiles and explicit `--hermes-home` paths. It reuses `apps/hermes.py` and the common schema/recovery code.

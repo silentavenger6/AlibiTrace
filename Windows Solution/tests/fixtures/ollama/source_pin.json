@@ -1,0 +1,39 @@
+{
+  "release": "v0.40.8",
+  "commit": "f580b5484a58c8370c35d669555bf887783a3f68",
+  "published_at": "2026-10-21T16:20:30Z",
+  "source_url": "https://github.com/ollama/ollama/releases/tag/v0.40.8",
+  "retrieved_date": "2026-10-23",
+  "files": [
+    {
+      "path": "app/store/database.go",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/app/store/database.go",
+      "sha256": "d0bbda125d1416156e7f12693ff82c652e85f57bbad4b4c0de4de0422eed7194"
+    },
+    {
+      "path": "app/store/schema.sql",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/app/store/schema.sql",
+      "sha256": "687b2748516c80d332450cec4b90e732da83d851868ecf282520a5b9f08483e8"
+    },
+    {
+      "path": "readline/history.go",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/readline/history.go",
+      "sha256": "2230e6eee2fd5b10943df339c470edb1fd61ec909437e4b4d85ff7977319b959"
+    },
+    {
+      "path": "cmd/interactive.go",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/cmd/interactive.go",
+      "sha256": "7487435b1df3df9a06ecc09cee7e6291bd992d4763c0cb33e85dee88d9de5972"
+    },
+    {
+      "path": "manifest/manifest.go",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/manifest/manifest.go",
+      "sha256": "2aa036f61cfffdff2f85fa3e0f29478c314c00c53aced8f9c6cb9103359f1bec"
+    },
+    {
+      "path": "manifest/paths.go",
+      "url": "https://raw.githubusercontent.com/ollama/ollama/f580b5484a58c8370c35d669555bf887783a3f68/manifest/paths.go",
+      "sha256": "ce16336074693e19fa8c75147c67b155b9be03542a5dd77500e8be42dba8ff04"
+    }
+  ]
+}

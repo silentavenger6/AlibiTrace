@@ -1,0 +1,110 @@
+Description: AlibiTrace native Windows Hermes state and scoped supporting artifacts
+Author: AlibiTrace
+Version: 1.0
+Id: 93dd63c5-62d5-4553-ab69-ac67891effca
+RecreateDirectories: true
+Targets:
+    -
+        Name: Hermes home files including SQLite database and sidecars
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\
+        Recursive: false
+        FileMask: '*'
+    -
+        Name: Hermes logs
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes sessions
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\sessions\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes memories
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\memories\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes skills
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\skills\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes state metadata
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\state\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes configuration backups
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\backups\config\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes scheduled work
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\cron\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile home files including SQLite sidecars
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\
+        Recursive: false
+        FileMask: '*'
+    -
+        Name: Hermes profile logs
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile sessions
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\sessions\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile memories
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\memories\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile skills
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\skills\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile state
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\state\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile configuration backups
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\backups\config\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: Hermes profile scheduled work
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Local\hermes*\profiles\*\cron\
+        Recursive: true
+        FileMask: '*'
+# Documentation
+# https://hermes-agent.nousresearch.com/docs/user-guide/windows-native
+# https://github.com/EricZimmerman/KapeFiles/blob/master/Targets/TargetGuide.guide
+# Explicit directories avoid recursively collecting installed source/tool runtimes.
+# Default profile layout only. Create scoped targets for HERMES_HOME overrides.
+# The C: prefix is a KAPE target convention; test --tsource remapping in the VM.
+# Includes credentials at home root: protect collected evidence.
+

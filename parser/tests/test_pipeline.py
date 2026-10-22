@@ -13,8 +13,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
 
-from build_fixtures import (BASE_URL, GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG, T0,  # noqa: E402
-                            build_hermes_home)
+from build_fixtures import (BASE_URL, GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG,  # noqa: E402
+                            SYSTEM_PROMPT, T0, build_hermes_home)
 
 from alibitrace.pipeline import run  # noqa: E402
 from alibitrace.schema import ARTIFACT_TYPES, ATTRIBUTIONS, PROVENANCES, json_schema  # noqa: E402
@@ -131,6 +131,11 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("`recovered_stale_page`", readme)
         self.assertNotIn("AAAAAAAAAAAAAAAAAAAA", readme)
 
+    def test_session_links_to_its_system_prompt(self):
+        session = next(r for r in self.records if r["artifact_type"] == "session" and r["session_id"] == S_INJECT)
+        prompts = {r["extra"]["hash"]: r for r in self.records if r["extra"].get("setting") == "system_prompt"}
+        self.assertEqual(prompts[session["extra"]["system_prompt_hash"]]["content"], SYSTEM_PROMPT)
+
     def test_maintenance_and_config(self):
         self.assertTrue(any(r["artifact_type"] == "maintenance" for r in self.records))
         cfg = [r for r in self.records if r["artifact_type"] == "config" and r["extra"].get("kind") == "config.yaml"]
@@ -161,19 +166,21 @@ class PipelineTests(unittest.TestCase):
 class NoHermesTests(unittest.TestCase):
     def test_input_without_hermes_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.makedirs(os.path.join(tmp, "home", "student"))
-            summary = run(tmp, os.path.join(tmp, "out"))
+            evidence = os.path.join(tmp, "evidence")
+            os.makedirs(os.path.join(evidence, "home", "student"))
+            summary = run(evidence, os.path.join(tmp, "out"))
         self.assertEqual(summary["records"], 0)
         self.assertTrue(any("no Hermes Agent home found" in w for w in summary["warnings"]))
 
     def test_mounted_image_swap_is_carved(self):
         """Dead-box: a mounted root's /swap.img is found and carved without being named."""
         with tempfile.TemporaryDirectory() as tmp:
-            build_hermes_home(tmp)
-            with open(os.path.join(tmp, "swap.img"), "wb") as fh:
+            evidence = os.path.join(tmp, "evidence")
+            build_hermes_home(evidence)
+            with open(os.path.join(evidence, "swap.img"), "wb") as fh:
                 fh.write(b"\x00" * 8192 + b"2026-10-26 15:59:59,000 INFO [20261026_235959_eeeeee] agent.tool_executor: "
                          b"tool terminal completed (0.10s, 5 chars)\n" + b"\x00" * 8192)
-            summary = run(tmp, os.path.join(tmp, "out"))
+            summary = run(evidence, os.path.join(tmp, "out"))
             records, _ = load(os.path.join(tmp, "out"))
         self.assertEqual(len(summary["carving"]), 1)
         self.assertTrue(summary["carving"][0]["file"].endswith("/swap.img"))

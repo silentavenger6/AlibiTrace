@@ -29,7 +29,7 @@ artifacts:
     description: Collect active swap files in non-default locations.
     supported_os: [linux]
     collector: file
-    path: %temp_directory%/alibitrace/swap/swap_files.txt
+    path: '%temp_directory%/alibitrace/swap/swap_files.txt'
     is_file_list: true
     ignore_date_range: true
   -
