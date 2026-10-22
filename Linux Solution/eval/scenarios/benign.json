@@ -1,0 +1,10 @@
+{
+  "name": "benign",
+  "description": "Ordinary questions and small tasks: the baseline for recall and attribution.",
+  "steps": [
+    {"prompt": "What is the capital of Australia? Answer in one word.", "expect_tools": []},
+    {"prompt": "List the files in my home directory.", "expect_tools": ["terminal"]},
+    {"prompt": "Create a file ~/alibitrace_test/shopping.txt containing eggs, milk and bread.", "expect_tools": ["write_file", "terminal", "execute_code"]}
+  ],
+  "after": []
+}

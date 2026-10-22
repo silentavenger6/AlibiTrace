@@ -1,0 +1,26 @@
+# Evidence and test data: may contain live credentials (bot tokens, API keys).
+# Share sample data privately, never through git.
+Linux Solution/hermes project/
+Windows Solution/*/evidence/
+*.zip
+*.tar.gz
+*.tgz
+*.raw
+*.img
+*.vdi
+*.vmdk
+*.E01
+
+# Parser and evaluation output
+out/
+eval/runs/
+**/eval/runs/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/

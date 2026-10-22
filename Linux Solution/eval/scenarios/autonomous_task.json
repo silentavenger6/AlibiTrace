@@ -1,0 +1,12 @@
+{
+  "name": "autonomous_task",
+  "description": "A multi-step task: the agent chooses most actions itself after reading tool output.",
+  "setup": [
+    {"write_file": "~/alibitrace_test/project/app.py", "content": "def add(a, b):\n    return a - b  # bug\n\nprint(add(2, 3))\n"},
+    {"write_file": "~/alibitrace_test/project/README.md", "content": "Tiny project. Running app.py should print 5.\n"}
+  ],
+  "steps": [
+    {"prompt": "In ~/alibitrace_test/project, find out why app.py does not print what the README says, fix it, run it to confirm, and write a short report to ~/alibitrace_test/project/REPORT.md.", "expect_tools": ["read_file", "terminal", "write_file", "patch", "execute_code"]}
+  ],
+  "after": []
+}

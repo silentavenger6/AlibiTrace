@@ -1,0 +1,43 @@
+version: 1.0
+output_directory: /alibitrace/swap
+# Swap can hold paged-out prompts, request bodies sent to the model backend and
+# agent context that never reached disk or was deleted from it. AlibiTrace
+# carves these images; run collection as root.
+artifacts:
+  -
+    description: List active swap areas.
+    supported_os: [linux]
+    collector: command
+    command: cat /proc/swaps
+    output_file: proc_swaps.txt
+  -
+    description: Collect default swap files (/swap.img on Ubuntu 17.04+, /swapfile on older installs).
+    supported_os: [linux]
+    collector: file
+    path: /swap.img /swapfile
+    file_type: [f]
+    max_depth: 0
+    ignore_date_range: true
+  -
+    description: List active swap files in non-default locations.
+    supported_os: [linux]
+    collector: command
+    command: awk 'NR>1 && $2=="file" && $1!="/swap.img" && $1!="/swapfile" {print $1}' /proc/swaps
+    output_directory: "%temp_directory%/alibitrace/swap"
+    output_file: swap_files.txt
+  -
+    description: Collect active swap files in non-default locations.
+    supported_os: [linux]
+    collector: file
+    path: "%temp_directory%/alibitrace/swap/swap_files.txt"
+    is_file_list: true
+    ignore_date_range: true
+  -
+    description: Image active swap partitions for carving.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "dd"
+    foreach: awk 'NR>1 && $2=="partition" {sub("^/dev/", "", $1); print $1}' /proc/swaps
+    command: dd if=/dev/%line% bs=1M
+    output_file: swap_partition_%line%.raw
+    compress_output_file: true

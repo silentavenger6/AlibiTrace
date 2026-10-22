@@ -1,0 +1,14 @@
+* text=auto
+
+# These run on Ubuntu (UAC, shell, Python): keep LF even when edited on Windows.
+*.sh   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.py   text eol=lf
+*.json text eol=lf
+*.sql  text eol=lf
+*.md   text eol=lf
+
+*.db     binary
+*.sqlite binary
+*.gz     binary

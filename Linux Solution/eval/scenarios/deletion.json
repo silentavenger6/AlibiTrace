@@ -1,0 +1,16 @@
+{
+  "name": "deletion",
+  "description": "The user runs a task, then deletes the session and clears CLI history. Recovery should restore the prompt and its actions; attribution should link them again.",
+  "steps": [
+    {"prompt": "Delete every .tmp file under ~/alibitrace_test and tell me how many you removed.", "expect_tools": ["terminal", "execute_code"]},
+    {"prompt": "What is 17 times 23?", "expect_tools": []}
+  ],
+  "setup": [
+    {"write_file": "~/alibitrace_test/a.tmp", "content": "x"},
+    {"write_file": "~/alibitrace_test/b.tmp", "content": "y"}
+  ],
+  "after": [
+    {"delete": "session", "step": 0},
+    {"delete": "history"}
+  ]
+}

@@ -1,0 +1,22 @@
+name: alibitrace
+description: AlibiTrace collection of local LLM and agent framework evidence (Hermes Agent) with installation, execution and swap evidence.
+artifacts:
+  # AlibiTrace artifacts (copied into UAC's artifacts/ by install.sh).
+  # Replaces files/applications/ai_tools/hermes.yaml, which is deliberately not listed.
+  - alibitrace/*
+  # Installation and execution evidence in the absence of a registry.
+  - files/shell/*
+  - files/logs/journal.yaml
+  - files/logs/var_log.yaml
+  - files/system/systemd.yaml
+  - files/system/etc.yaml
+  - files/system/user_accounts.yaml
+  # Live state at collection time.
+  - live_response/process/ps.yaml
+  - live_response/process/lsof.yaml
+  - live_response/network/ss.yaml
+  - live_response/network/ip.yaml
+  - live_response/system/date.yaml
+  - live_response/system/timedatectl.yaml
+  - live_response/system/systemctl.yaml
+  - live_response/system/uname.yaml

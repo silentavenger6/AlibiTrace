@@ -1,0 +1,57 @@
+# AlibiTrace parser (shared by the Linux and Windows components)
+
+The parser turns a collection of local LLM and agent artifacts into one uniform set of records. For each application's storage format it does three things:
+
+- **Reads the intact data:** conversations, prompts, tool calls, configuration and agent activity.
+- **Recovers deleted data:** stale WAL frames, superseded database pages, freed pages, free space inside pages, swap and unallocated space.
+- **Attributes agent actions:** every tool call and file operation is linked to the instruction that began its run.
+
+It uses Python 3.10+ and the standard library only, so it runs unchanged on an Ubuntu target and on a Windows workstation. Tests need `pytest` (and `pyyaml` for the UAC file checks).
+
+```bash
+python -m alibitrace parse <input> -o out/      # UAC archive/dir, mounted root, or app folder
+python -m alibitrace carve swap.img -o out/      # carve one raw image on its own
+python -m alibitrace schema -o record.schema.json
+python -m pytest                                 # 36 tests, all on synthetic data
+```
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `alibitrace/schema.py`, `record.schema.json` | **The shared contract.** Change it only in agreement with both sides, and regenerate the JSON Schema. |
+| `alibitrace/inputs/` | Evidence readers addressed by original on-system paths: `uac.py` (Linux), `rawdir.py` (folders and mounted images). The Windows side adds `kape.py` the same way. |
+| `alibitrace/sqlite/` | SQLite file-format engine: records, b-tree pages, overflow chains, WAL generations, freelist, freeblock reconstruction, and classification against the live state. It doesn't depend on any one application. |
+| `alibitrace/apps/hermes.py`, `hermes_formats.py` | Hermes Agent: `state.db`, logs, history, memories, config and backups, credentials present, channels, cron/kanban, gateway and install state. |
+| `alibitrace/system/` | Linux installation and execution evidence: shell history, apt/dpkg, systemd units, launchers. |
+| `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
+| `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
+| `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
+
+## Provenance: how a record was obtained
+
+`intact` · `recovered_wal` (a row version only in a WAL frame, including older WAL generations) · `recovered_stale_page` (in the main database file but superseded by the WAL) · `recovered_freelist` · `recovered_freeblock` (carved from free space inside a page, usually partial, rowid lost) · `log_only` (reconstructed from application logs) · `carved_swap` · `carved_unallocated`.
+
+`content_truncated`, `notes` and `extra.recovery` say what is missing. A recovered overflow chain stops at the first page that has been reused, instead of mixing in unrelated bytes.
+
+## Attribution: why an action happened
+
+| `attribution` | Meaning |
+|---|---|
+| `user_requested` | The call was made in the agent's first turn after the instruction. |
+| `autonomous` | The agent chose the call after reading a tool result (`proximate_trigger_id`), or during an agent-initiated turn such as Hermes' background review (`channel = fork:<origin>`), or in a delegated session. `trigger_is_external_content` marks calls that follow web, browser or file content, which is where prompt injection enters. |
+| `scheduled` | The call was started by a scheduler (cron). |
+| `unattributed` | No instruction could be matched (for example, it was deleted and not recovered). |
+
+`attribution_basis` says how the instruction was linked:
+
+- `db_link`: both are stored rows;
+- `log_link`: the instruction is an `agent.log` turn start;
+- `time_window`: matched by time only;
+- `recovered_prompt`: the instruction was recovered or carved after deletion, so recovery restored the attribution;
+- `delegation`: inherited from the parent session.
+
+## Adding an application or the Windows input
+
+- **New application:** add `apps/<name>.py` with `collect(ctx) -> list[Record]` and call it in `pipeline.py`. SQLite stores reuse `sqlite.recover.recover()` with a table→validator map. If the app writes logs, emit `log_event` records with `extra.log_kind` in `turn_start`, `tool` or `turn_end`, and attribution will use them.
+- **KAPE input:** implement `inputs/kape.py` with `local_path(original)`, `display_path()`, `home_dirs()` and collection metadata, then select it in `inputs/open_input()`. Hermes keeps the same files on Windows, but in `%LOCALAPPDATA%\hermes` (plus any `HERMES_DATA_DIR_SUFFIX`) rather than `~/.hermes`, per `hermes_constants.py`. Add that location to `discover_homes()`; `apps/hermes.py` and everything after it is shared.

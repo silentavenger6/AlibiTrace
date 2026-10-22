@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alibitrace"
+version = "0.1.0"
+description = "LLM-aware parsing, deleted-data recovery and agent attribution for local LLM and agent artifacts (Linux UAC and Windows KAPE collections)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "pyyaml"]
+
+[project.scripts]
+alibitrace = "alibitrace.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["alibitrace*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,43 @@
+version: 1.0
+output_directory: /alibitrace/hermes
+# Hermes homes are ~/.hermes plus an optional HERMES_DATA_DIR_SUFFIX (e.g. ~/.hermes-dev).
+# Replaces UAC's files/applications/ai_tools/hermes.yaml, whose name_pattern
+# (*.db, *.json, *.yaml ...) misses state.db-wal/-shm (uncheckpointed and stale
+# WAL frames holding deleted messages), logs/*.log*, .hermes_history, memories,
+# SOUL.md and config.yaml.good.*/pre-setup.* backups, and has no exclusions,
+# so it also copies GBs of bundled source code and runtimes.
+artifacts:
+  -
+    description: Collect Hermes Agent homes (state databases with -wal/-shm, rotated logs, CLI prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway and runtime state, skills, sandboxes), excluding bundled source, runtimes and package caches.
+    supported_os: [linux, macos]
+    collector: file
+    path: "%user_home%/.hermes*"
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+  -
+    description: Record original MAC(B) timestamps of Hermes Agent files as a TSK bodyfile (archived copies keep only mtime).
+    supported_os: [linux, macos]
+    collector: stat
+    path: "%user_home%/.hermes*"
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_file: hermes.bodyfile.txt
+  -
+    description: Hash Hermes Agent files for integrity verification.
+    supported_os: [linux, macos]
+    collector: hash
+    path: "%user_home%/.hermes*"
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_file: hermes_files
+  -
+    description: Find Hermes homes relocated with HERMES_HOME in environment files, shell profiles and systemd units.
+    supported_os: [linux, macos]
+    collector: command
+    command: grep -rsI "HERMES_HOME" /etc/environment /etc/profile /etc/profile.d /etc/systemd "%user_home%/.bashrc" "%user_home%/.profile" "%user_home%/.zshrc" "%user_home%/.config/systemd"
+    output_file: hermes_home_overrides.txt

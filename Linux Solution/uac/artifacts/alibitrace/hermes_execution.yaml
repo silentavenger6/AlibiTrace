@@ -1,0 +1,52 @@
+version: 1.0
+output_directory: /alibitrace/hermes_execution
+# Installation and execution evidence outside ~/.hermes. Linux has no registry,
+# so this comes from launchers, the systemd journal and live process state.
+# Unit files themselves are collected by UAC's files/system/systemd.yaml.
+artifacts:
+  -
+    description: Collect Hermes CLI launcher wrappers (created by the installer).
+    supported_os: [linux, macos]
+    collector: file
+    path: "%user_home%/.local/bin /usr/local/bin"
+    name_pattern: ["hermes", "hermes-*"]
+    file_type: [f, l]
+    max_depth: 1
+    ignore_date_range: true
+  -
+    description: Collect Hermes desktop entries.
+    supported_os: [linux]
+    collector: file
+    path: "%user_home%/.local/share/applications /usr/share/applications"
+    name_pattern: ["*hermes*.desktop"]
+    max_depth: 1
+    ignore_date_range: true
+  -
+    description: Export systemd journal entries of the Hermes gateway (system and per-user units) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _SYSTEMD_UNIT=hermes-gateway.service _SYSTEMD_UNIT=hermes.service + _SYSTEMD_USER_UNIT=hermes-gateway.service _SYSTEMD_USER_UNIT=hermes.service
+    output_file: journal_hermes_units.json
+    compress_output_file: true
+  -
+    description: Export systemd journal entries written by processes named hermes (CLI runs outside systemd) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _COMM=hermes
+    output_file: journal_hermes_comm.json
+    compress_output_file: true
+  -
+    description: Snapshot running Hermes processes with start time and full command line.
+    supported_os: [linux, macos]
+    collector: command
+    command: ps -eo pid,ppid,user,lstart,etime,args | grep -iE "[h]ermes"
+    output_file: hermes_processes.txt
+  -
+    description: Record TCP connections that link Hermes to its model backend (for example Ollama on port 11434).
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "ss"
+    command: ss -tanp | grep -iE "hermes|python|:11434"
+    output_file: hermes_connections.txt

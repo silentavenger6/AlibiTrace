@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alibitrace/record/1.0",
+  "title": "AlibiTrace record",
+  "description": "One evidence record. Shared by the Linux (UAC) and Windows (KAPE) components.",
+  "type": "object",
+  "required": [
+    "record_id",
+    "app",
+    "artifact_type",
+    "provenance"
+  ],
+  "properties": {
+    "app": {
+      "type": "string"
+    },
+    "artifact_type": {
+      "enum": [
+        "session",
+        "message",
+        "tool_call",
+        "tool_result",
+        "file_operation",
+        "prompt_history",
+        "memory",
+        "config",
+        "config_snapshot",
+        "install",
+        "execution",
+        "log_event",
+        "deletion_indicator",
+        "maintenance"
+      ]
+    },
+    "provenance": {
+      "enum": [
+        "intact",
+        "recovered_wal",
+        "recovered_stale_page",
+        "recovered_freelist",
+        "recovered_freeblock",
+        "log_only",
+        "carved_swap",
+        "carved_unallocated"
+      ]
+    },
+    "record_id": {
+      "type": "string"
+    },
+    "host": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "os": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp_utc": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp_origin": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sequence": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "channel": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "content": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "content_truncated": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_call_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_args": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_result": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "attribution": {
+      "enum": [
+        "user_requested",
+        "autonomous",
+        "scheduled",
+        "unattributed",
+        null
+      ]
+    },
+    "originating_instruction_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "originating_instruction_text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "proximate_trigger_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "trigger_is_external_content": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "attribution_basis": {
+      "enum": [
+        "db_link",
+        "log_link",
+        "time_window",
+        "recovered_prompt",
+        "delegation",
+        null
+      ]
+    },
+    "source_file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_original_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_offset": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "sqlite_table": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sqlite_rowid": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "sqlite_page": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "wal_frame": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "wal_salt_generation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "corroborated_by": {
+      "type": "array"
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "extra": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

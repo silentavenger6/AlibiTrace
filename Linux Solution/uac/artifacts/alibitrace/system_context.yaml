@@ -1,0 +1,23 @@
+version: 1.0
+output_directory: /alibitrace/system
+# Context the parser needs to normalise timestamps: Hermes logs and prompt
+# history are written in local time, while state.db stores UTC epochs.
+artifacts:
+  -
+    description: Record the system clock with its UTC offset (RFC 2822).
+    supported_os: [linux, macos]
+    collector: command
+    command: date -R
+    output_file: date.txt
+  -
+    description: Record the configured time zone name.
+    supported_os: [linux]
+    collector: command
+    command: cat /etc/timezone; readlink -f /etc/localtime
+    output_file: timezone.txt
+  -
+    description: Record the host name.
+    supported_os: [linux, macos]
+    collector: command
+    command: hostname
+    output_file: hostname.txt
