@@ -19,5 +19,8 @@ alibitrace = "alibitrace.cli:main"
 [tool.setuptools.packages.find]
 include = ["alibitrace*"]
 
+[tool.setuptools.package-data]
+"alibitrace.ui" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

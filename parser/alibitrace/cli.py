@@ -1,4 +1,4 @@
-"""Command line: alibitrace parse | carve | schema."""
+"""Command line: alibitrace parse | carve | schema | ui."""
 
 from __future__ import annotations
 
@@ -76,7 +76,17 @@ def main(argv: list | None = None) -> int:
     s = sub.add_parser("schema", help="write the shared record JSON Schema")
     s.add_argument("-o", "--out", default="-")
 
+    from .ui.server import DEFAULT_CASES_DIR, DEFAULT_PORT
+    u = sub.add_parser("ui", help="open the web interface: upload collections and browse the agent's history")
+    u.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port on 127.0.0.1 (default {DEFAULT_PORT})")
+    u.add_argument("--cases", default=DEFAULT_CASES_DIR, help=f"where cases are stored (default {DEFAULT_CASES_DIR})")
+    u.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "ui":
+        from .ui.server import serve
+        return serve(args.cases, args.port, open_browser=not args.no_browser)
 
     if args.cmd == "schema":
         from .schema import dump_json_schema, json_schema

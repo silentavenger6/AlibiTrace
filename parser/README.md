@@ -9,11 +9,27 @@ The parser turns a collection of local LLM and agent artifacts into one uniform 
 It uses Python 3.10+ and the standard library only, so it runs unchanged on an Ubuntu target and on a Windows workstation. Tests need `pytest` (and `pyyaml` for the UAC file checks).
 
 ```bash
+python -m alibitrace ui                          # web interface: upload collections, browse the agent's history
 python -m alibitrace parse <input> -o out/      # UAC archive/dir, mounted root, or app folder
 python -m alibitrace carve swap.img -o out/      # carve one raw image on its own
 python -m alibitrace schema -o record.schema.json
-python -m pytest                                 # 36 tests, all on synthetic data
+python -m pytest                                 # 49 tests, all on synthetic data (python -m unittest discover -s tests also works)
 ```
+
+## Web interface
+
+`python -m alibitrace ui` starts a local server at http://127.0.0.1:8765 and opens it in the browser. Upload a UAC collection (`.tar.gz`, `.tgz`, `.tar` or `.zip`). It's parsed in the background with the same pipeline as `parse`, and then shows:
+
+- **Overview:** sessions, prompts, replies, actions, why the agent acted (attribution), tools used, recovered data, hash checks, warnings and downloads of the parser output.
+- **Conversations:** each session in order. That includes the system prompt it ran under, every prompt, the model's thinking, its replies (formatted, or raw text) and each tool call with its arguments, output, attribution and file operations. Optionally it also shows the agent log and system events in between.
+- **Actions:** every tool call in one table, with filters for tool, attribution, session, source and "after external content", plus CSV export.
+- **Timeline:** every record from every source in time order, filterable by type.
+
+Every record opens an inspector with all its fields, its source (file, SQLite row, WAL frame, hash), the links to the instruction and tool result that led to it, and a link that reopens it (`#/case/<id>/record/<record id>`). Times switch between the evidence host's time zone and UTC.
+
+Options: `--port` (default 8765), `--cases DIR` (default `~/alibitrace-cases`), `--no-browser`. Each case is a folder there: `case.json`, `evidence/` (the upload, unchanged, with its SHA-256 in `case.json`) and `out/` (the same files `parse` writes). Cases hold evidence and, unless redacted, credentials, so keep that folder off shared drives and out of git.
+
+The server listens on 127.0.0.1 only, makes no outside requests (no CDNs or web fonts), refuses requests addressed to any other host name, and needs an `X-AlibiTrace` header on every upload or delete, so another website open in the same browser can't drive it. Evidence text is never rendered as HTML.
 
 ## Layout
 
@@ -27,6 +43,7 @@ python -m pytest                                 # 36 tests, all on synthetic da
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
 | `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
 | `alibitrace/report.py` | Writes `README.md` into every output folder: what the run found and how to read the records. |
+| `alibitrace/ui/` | The web interface: `server.py` (cases, uploads, background parsing, API) and `static/` (the page, standard library and plain JavaScript only). |
 | `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
 
 ## Provenance: how a record was obtained

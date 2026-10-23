@@ -13,8 +13,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
 
-from build_fixtures import (BASE_URL, GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG, T0,  # noqa: E402
-                            build_hermes_home)
+from build_fixtures import (BASE_URL, GONE_PROMPT, INSTRUCTION, S_FORK, S_GONE, S_INJECT, S_TG,  # noqa: E402
+                            SYSTEM_PROMPT, T0, build_hermes_home)
 
 from alibitrace.pipeline import run  # noqa: E402
 from alibitrace.schema import ARTIFACT_TYPES, ATTRIBUTIONS, PROVENANCES, json_schema  # noqa: E402
@@ -130,6 +130,11 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Review these for prompt injection", readme)
         self.assertIn("`recovered_stale_page`", readme)
         self.assertNotIn("AAAAAAAAAAAAAAAAAAAA", readme)
+
+    def test_session_links_to_its_system_prompt(self):
+        session = next(r for r in self.records if r["artifact_type"] == "session" and r["session_id"] == S_INJECT)
+        prompts = {r["extra"]["hash"]: r for r in self.records if r["extra"].get("setting") == "system_prompt"}
+        self.assertEqual(prompts[session["extra"]["system_prompt_hash"]]["content"], SYSTEM_PROMPT)
 
     def test_maintenance_and_config(self):
         self.assertTrue(any(r["artifact_type"] == "maintenance" for r in self.records))

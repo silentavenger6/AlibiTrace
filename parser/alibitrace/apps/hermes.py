@@ -383,7 +383,8 @@ class HermesHome:
             "source", "user_id", "chat_id", "chat_type", "display_name", "parent_session_id", "ended_at",
             "end_reason", "message_count", "tool_call_count", "api_call_count", "input_tokens", "output_tokens",
             "reasoning_tokens", "cwd", "git_repo_root", "git_branch", "title", "billing_provider",
-            "billing_base_url", "estimated_cost_usd", "last_activity_description", "profile_name") if d.get(k) is not None}
+            "billing_base_url", "estimated_cost_usd", "last_activity_description", "profile_name",
+            "system_prompt_hash") if d.get(k) is not None}
         if d.get("ended_at"):
             extra["ended_utc"] = epoch_to_iso(d["ended_at"])
         if d.get("last_activity_at"):

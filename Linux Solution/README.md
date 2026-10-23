@@ -74,6 +74,15 @@ UAC does not collect unallocated space. Take it from a disk image as in 1b (`blk
 
 ## 2. Parse (on the workstation, Linux or Windows)
 
+The simplest way is the web interface. It opens in the browser; upload the `uac-*.tar.gz` with the **Upload collection** button and browse the conversations, actions and timeline when parsing finishes:
+
+```bash
+cd parser
+python3 -m alibitrace ui        # http://127.0.0.1:8765, cases stored in ~/alibitrace-cases
+```
+
+From the command line, for scripts and evaluation:
+
 ```bash
 cd parser
 python3 -m alibitrace parse <kit>/evidence/uac-<host>-linux-<time>.tar.gz -o ~/cases/case1   # from 1a
