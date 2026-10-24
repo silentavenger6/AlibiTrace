@@ -1,0 +1,42 @@
+Description: AlibiTrace OpenClaw default Windows state and legacy transcripts
+Author: AlibiTrace
+Version: 1.0
+Id: a240d88e-69c5-49cf-95eb-fb48e0a87622
+RecreateDirectories: true
+Targets:
+    -
+        Name: OpenClaw configuration
+        Category: Applications
+        Path: C:\Users\%user%\.openclaw*\
+        Recursive: false
+        FileMask: 'openclaw.json*'
+    -
+        Name: OpenClaw shared state and SQLite sidecars
+        Category: Applications
+        Path: C:\Users\%user%\.openclaw*\state\
+        Recursive: false
+        FileMask: 'openclaw.sqlite*'
+    -
+        Name: OpenClaw every agent runtime database and sidecars
+        Category: Applications
+        Path: C:\Users\%user%\.openclaw*\agents\*\agent\
+        Recursive: false
+        FileMask: 'openclaw-agent.sqlite*'
+    -
+        Name: OpenClaw legacy session rows and archived transcripts
+        Category: Applications
+        Path: C:\Users\%user%\.openclaw*\agents\*\sessions\
+        Recursive: true
+        FileMask: '*.json*'
+    -
+        Name: OpenClaw gateway logs
+        Category: Applications
+        Path: C:\Users\%user%\.openclaw*\logs\
+        Recursive: true
+        FileMask: '*'
+# Default/profile state roots only. Customize for OPENCLAW_STATE_DIR and
+# configured agent directories. Limit the user scope before live acquisition.
+# Config, state databases and logs can contain secrets; protect acquired evidence.
+# Workspaces, auth files, browser profiles and media are deliberately excluded.
+# https://docs.openclaw.ai/reference/session-management-compaction/store
+# Actual elevated KAPE acquisition and path remapping remain unvalidated.

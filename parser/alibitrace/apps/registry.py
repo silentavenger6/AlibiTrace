@@ -10,8 +10,8 @@ class Discovery:
 
 
 def adapters(selection):
-    from . import hermes, ollama
-    registry = {"hermes": hermes, "ollama": ollama}
+    from . import hermes, ollama, openclaw
+    registry = {"hermes": hermes, "ollama": ollama, "openclaw": openclaw}
     if selection == "all":
         return list(registry.items())
     if selection not in registry:

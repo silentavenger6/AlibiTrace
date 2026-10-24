@@ -25,3 +25,8 @@ dist/
 .venv/
 .test-tmp/
 .build-deps/
+
+
+HANDOVER
+AGENT-README
+AGENTS

@@ -75,7 +75,8 @@ def _main(argv: list | None = None) -> int:
     p.add_argument("--show-secrets", action="store_true", help="do not redact credentials in the output")
     p.add_argument("--workspace", help="working directory for evidence copies (default: temporary, deleted)")
     p.add_argument("--keep-workspace", action="store_true")
-    p.add_argument("--app", choices=("hermes", "ollama", "all"), default="all")
+    p.add_argument("--app", choices=("hermes", "ollama", "openclaw", "all"), default="all")
+    p.add_argument("--openclaw-home", action="append", default=[], help="original collected OpenClaw state root (repeatable)")
     p.add_argument("--ollama-home", action="append", default=[], help="original .ollama root (repeatable)")
     p.add_argument("--ollama-desktop", action="append", default=[], help="original Ollama desktop data directory")
     p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
@@ -103,7 +104,8 @@ def _main(argv: list | None = None) -> int:
     scan.add_argument("-o", "--out", required=True)
     scan.add_argument("--input-format", choices=("auto", "kape", "rawdir"), default="auto")
     scan.add_argument("--hermes-home", action="append", default=[])
-    scan.add_argument("--app", choices=("hermes", "ollama", "all"), default="all")
+    scan.add_argument("--app", choices=("hermes", "ollama", "openclaw", "all"), default="all")
+    scan.add_argument("--openclaw-home", action="append", default=[])
     scan.add_argument("--ollama-home", action="append", default=[])
     scan.add_argument("--ollama-desktop", action="append", default=[])
     scan.add_argument("--ollama-models", action="append", default=[])
@@ -131,7 +133,7 @@ def _main(argv: list | None = None) -> int:
             summary = run(args.input, args.out, input_format=args.input_format,
                           hermes_homes=args.hermes_home, scan_only=True, app=args.app,
                           ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
-                          ollama_model_roots=args.ollama_models)
+                          ollama_model_roots=args.ollama_models, openclaw_homes=args.openclaw_home)
         except (OSError, ValueError) as exc:
             print(f"alibitrace: {exc}", file=sys.stderr)
             return 2
@@ -166,7 +168,7 @@ def _main(argv: list | None = None) -> int:
                       workspace=args.workspace, keep_workspace=args.keep_workspace, original_root=args.original_root,
                       input_format=args.input_format, hermes_homes=args.hermes_home, app=args.app,
                       ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
-                      ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments)
+                      ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments, openclaw_homes=args.openclaw_home)
         _print_summary(summary, args.out)
         return 0
 
