@@ -128,8 +128,9 @@ class WindowsTests(unittest.TestCase):
         for entry in target["Targets"]:
             self.assertTrue({"Name", "Category", "Path", "Recursive", "FileMask"} <= set(entry))
         processor = module["Processors"][0]
-        self.assertIn('"%sourceDirectory%"', processor["CommandLine"])
-        self.assertIn('"%destinationDirectory%"', processor["CommandLine"])
+        self.assertIn('parse %sourceDirectory% --out %destinationDirectory%', processor["CommandLine"])
+        self.assertNotIn('"%sourceDirectory%"', processor["CommandLine"])
+        self.assertNotIn('"%destinationDirectory%"', processor["CommandLine"])
         self.assertIn("--input-format kape", processor["CommandLine"])
         for fact in self.facts["files"]:
             if not fact["path"].startswith("C/"):

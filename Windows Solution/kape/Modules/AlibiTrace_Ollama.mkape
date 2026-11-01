@@ -7,10 +7,11 @@ ExportFormat: csv
 Processors:
     -
         Executable: AlibiTrace\AlibiTrace.exe
-        CommandLine: parse "%sourceDirectory%" --out "%destinationDirectory%" --input-format kape --app ollama --no-carve
+        CommandLine: parse %sourceDirectory% --out %destinationDirectory% --input-format kape --app ollama --no-carve
         ExportFormat: csv
 # Documentation
 # Deploy executable to KAPE\Modules\bin\AlibiTrace\AlibiTrace.exe.
+# KAPE quotes sourceDirectory and destinationDirectory; do not quote them again.
 # This default module discovers default roots only; customize --ollama-models
 # for already collected nondefault model stores. VM runtime validation pending.
 

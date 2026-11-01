@@ -17,7 +17,7 @@ from typing import Optional
 
 from .base import EvidenceSource
 
-# Mirrors exclude_path_pattern in Linux Solution/uac/artifacts/alibitrace/hermes.yaml.
+# Mirrors the Hermes exclude_path_pattern in Linux Solution/uac/artifacts/alibitrace/agents.yaml.
 PRUNE_ANYWHERE = {"node_modules", "site-packages", "__pycache__", ".git"}
 PRUNE_UNDER_HERMES = {"hermes-agent", "tools", "installs"}
 PRUNE_UNDER_HERMES_CACHE = {"uv", "partials"}

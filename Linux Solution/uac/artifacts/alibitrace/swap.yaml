@@ -23,13 +23,13 @@ artifacts:
     supported_os: [linux]
     collector: command
     command: awk 'NR>1 && $2=="file" && $1!="/swap.img" && $1!="/swapfile" {print $1}' /proc/swaps
-    output_directory: "%temp_directory%/alibitrace/swap"
+    output_directory: %temp_directory%/alibitrace/swap
     output_file: swap_files.txt
   -
     description: Collect active swap files in non-default locations.
     supported_os: [linux]
     collector: file
-    path: '%temp_directory%/alibitrace/swap/swap_files.txt'
+    path: %temp_directory%/alibitrace/swap/swap_files.txt
     is_file_list: true
     ignore_date_range: true
   -

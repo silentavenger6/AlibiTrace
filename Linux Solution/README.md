@@ -15,7 +15,9 @@ UAC already ships `files/applications/ai_tools/hermes.yaml`, but its file-name f
 - `.hermes_history`, `memories/` and `SOUL.md`;
 - the timestamped `config.yaml` backups.
 
-It also has no exclusions, so it copies about 2.5 GB of bundled source code and runtimes. `uac/artifacts/alibitrace/hermes.yaml` replaces it.
+It also has no exclusions, so it copies about 2.5 GB of bundled source code and runtimes. `uac/artifacts/alibitrace/agents.yaml` replaces it, and collects OpenClaw and Ollama in the same run (one section per agent, scoped like the Windows KAPE targets).
+
+The earlier Hermes-only artifacts (`hermes.yaml`, `hermes_execution.yaml`) are kept for reference in `uac/backup/`, which `install.sh` does not copy. Do not put them back in `artifacts/alibitrace/`: the profile runs every file there, so Hermes would be collected twice and its journal entries duplicated.
 
 ## 1. Collect
 
@@ -64,8 +66,10 @@ What the `alibitrace` profile collects:
 
 | Artifact | Contents |
 |---|---|
-| `alibitrace/hermes.yaml` | Every Hermes home (`~/.hermes`, profiles): databases with `-wal`/`-shm`, rotated logs, prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway/runtime state. Also a bodyfile with original MACB times, file hashes, and a search for relocated homes (`HERMES_HOME`). The excluded source checkout and runtimes (`hermes-agent/`, `tools/`) get timestamps only (`hermes_runtime.bodyfile.txt`), which show packages the agent installed or code it changed. |
-| `alibitrace/hermes_execution.yaml` | Launchers, desktop entries, journal entries of the `hermes-gateway` service and of `hermes` processes (JSON), running processes, connections to the model backend (e.g. Ollama on :11434). |
+| `alibitrace/agents.yaml`, Hermes | Every Hermes home (`~/.hermes`, profiles): databases with `-wal`/`-shm`, rotated logs, prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway/runtime state. Also a bodyfile with original MACB times and file hashes. The excluded source checkout and runtimes (`hermes-agent/`, `tools/`) get timestamps only (`hermes_runtime.bodyfile.txt`), which show packages the agent installed or code it changed. Launchers, desktop entries, and journal entries of the `hermes-gateway` service and of `hermes` processes (JSON) go to `alibitrace/hermes_execution/`. |
+| `alibitrace/agents.yaml`, OpenClaw | Every `~/.openclaw*` home: `openclaw.json*`, `state/openclaw.sqlite*` and each `agents/*/agent/openclaw-agent.sqlite*` with sidecars, session JSON/JSONL (including deleted/reset transcripts), gateway logs, and the gateway's journal. Workspaces, auth files, browser profiles and media are not copied; the bodyfile still records their timestamps. |
+| `alibitrace/agents.yaml`, Ollama | `~/.ollama` and the service store `/usr/share/ollama/.ollama`: CLI `history`, `server.json`, `config.json`, the public key and model manifests. Model blobs get timestamps only. The `ollama.service` journal holds one line per API request (time, client, endpoint). |
+| `alibitrace/agents.yaml`, all agents | Relocated homes (`HERMES_HOME`, `OPENCLAW_STATE_DIR`, `OLLAMA_MODELS`), launcher timestamps, running agent processes and their connections (Ollama :11434, OpenClaw gateway :18789), in `alibitrace/agents/`. |
 | `alibitrace/swap.yaml` | `/swap.img`, `/swapfile`, other active swap files, swap partitions (`dd`, gzip). |
 | `alibitrace/system_context.yaml` | `date -R`, time zone and host name: Hermes logs are in local time, `state.db` in UTC. |
 | UAC built-ins | Shell history, `/var/log` (apt/dpkg), the journal, systemd units, `/etc`, users, processes, sockets, and a system-wide bodyfile (`bodyfile/bodyfile.txt`, timestamps of every file, no copies) for the effects of the agent's commands outside its home. |
@@ -88,6 +92,7 @@ cd parser
 python3 -m alibitrace parse <kit>/evidence/uac-<host>-linux-<time>.tar.gz -o ~/cases/case1   # from 1a
 sudo python3 -m alibitrace parse /mnt/target -o ~/cases/case1 --unallocated unalloc.bin    # from 1b
 #   optional: --tz Europe/London (override the time zone)   --show-secrets (keep credentials)
+#   Ollama run as the system service: add --ollama-home /usr/share/ollama/.ollama
 ```
 
 The output is:

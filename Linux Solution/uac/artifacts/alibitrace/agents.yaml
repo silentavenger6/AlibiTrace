@@ -1,0 +1,308 @@
+version: 1.0
+# One collection for every LLM agent AlibiTrace parses on Linux: Hermes Agent,
+# OpenClaw and Ollama. Each section has its own output_directory; the parser
+# reads hermes_execution/ journals as Hermes logs, so other agents' journals
+# must stay out of it. Copied files land under [root]/ at their original paths
+# whatever the output_directory.
+#
+# Paths are unquoted, as in UAC's own artifacts: UAC substitutes %user_home%
+# as a double-quoted string and leaves the rest of the path to shell globbing.
+artifacts:
+  # ---------------------------------------------------------------- Hermes
+  # Replaces UAC's files/applications/ai_tools/hermes.yaml, whose name_pattern
+  # (*.db, *.json, *.yaml ...) misses state.db-wal/-shm (uncheckpointed and stale
+  # WAL frames holding deleted messages), logs/*.log*, .hermes_history, memories,
+  # SOUL.md and config.yaml.good.*/pre-setup.* backups, and has no exclusions,
+  # so it also copies GBs of bundled source code and runtimes.
+  -
+    description: Collect Hermes Agent homes (state databases with -wal/-shm, rotated logs, CLI prompt history, memories, persona, config and backups, cron, kanban, session routing, gateway and runtime state, skills, sandboxes), excluding bundled source, runtimes and package caches.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.hermes*
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/hermes
+  -
+    description: Record original MAC(B) timestamps of Hermes Agent files as a TSK bodyfile (archived copies keep only mtime).
+    supported_os: [linux, macos]
+    collector: stat
+    path: %user_home%/.hermes*
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/hermes
+    output_file: hermes.bodyfile.txt
+  -
+    description: Record MAC(B) timestamps (no file copies) of the Hermes source checkout and bundled runtimes excluded above, to show packages the agent installed or code it changed.
+    supported_os: [linux, macos]
+    collector: stat
+    path: %user_home%/.hermes*/hermes-agent %user_home%/.hermes*/tools
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/hermes
+    output_file: hermes_runtime.bodyfile.txt
+  -
+    description: Hash Hermes Agent files for integrity verification.
+    supported_os: [linux, macos]
+    collector: hash
+    path: %user_home%/.hermes*
+    exclude_path_pattern: ["*/.hermes*/hermes-agent", "*/.hermes*/hermes-agent/*", "*/.hermes*/tools", "*/.hermes*/tools/*", "*/.hermes*/installs", "*/.hermes*/installs/*", "*/.hermes*/cache/uv", "*/.hermes*/cache/uv/*", "*/.hermes*/cache/partials", "*/.hermes*/cache/partials/*", "*/node_modules", "*/node_modules/*", "*/site-packages", "*/site-packages/*", "*/__pycache__", "*/__pycache__/*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/hermes
+    output_file: hermes_files
+  -
+    description: Collect Hermes CLI launcher wrappers (created by the installer).
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.local/bin /usr/local/bin
+    name_pattern: ["hermes", "hermes-*"]
+    file_type: [f, l]
+    max_depth: 1
+    ignore_date_range: true
+    output_directory: /alibitrace/hermes_execution
+  -
+    description: Collect Hermes desktop entries.
+    supported_os: [linux]
+    collector: file
+    path: %user_home%/.local/share/applications /usr/share/applications
+    name_pattern: ["*hermes*.desktop"]
+    max_depth: 1
+    ignore_date_range: true
+    output_directory: /alibitrace/hermes_execution
+  -
+    description: Export systemd journal entries of the Hermes gateway (system and per-user units) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _SYSTEMD_UNIT=hermes-gateway.service _SYSTEMD_UNIT=hermes.service + _SYSTEMD_USER_UNIT=hermes-gateway.service _SYSTEMD_USER_UNIT=hermes.service
+    output_directory: /alibitrace/hermes_execution
+    output_file: journal_hermes_units.json
+    compress_output_file: true
+  -
+    description: Export systemd journal entries written by processes named hermes (CLI runs outside systemd) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _COMM=hermes
+    output_directory: /alibitrace/hermes_execution
+    output_file: journal_hermes_comm.json
+    compress_output_file: true
+
+  # -------------------------------------------------------------- OpenClaw
+  # Same scope as the Windows KAPE target AlibiTrace_OpenClaw.tkape and the
+  # parser's openclaw.discover(): config, shared and per-agent SQLite state
+  # with sidecars, legacy session JSON/JSONL, gateway logs. Workspaces, auth
+  # files, browser profiles, media and node_modules are deliberately excluded.
+  # Replaces UAC's files/applications/ai_tools/openclaw.yaml (no -wal/-shm).
+  -
+    description: Collect OpenClaw configuration.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.openclaw*
+    name_pattern: ["openclaw.json*"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+  -
+    description: Collect OpenClaw shared state database with -wal/-shm/-journal sidecars.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.openclaw*/state
+    name_pattern: ["openclaw.sqlite*"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+  -
+    description: Collect every OpenClaw agent runtime database with sidecars.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.openclaw*/agents/*/agent
+    name_pattern: ["openclaw-agent.sqlite*"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+  -
+    description: Collect OpenClaw legacy session rows and archived (deleted/reset) transcripts.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.openclaw*/agents/*/sessions
+    name_pattern: ["*.json*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+  -
+    description: Collect OpenClaw gateway logs.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.openclaw*/logs
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+  -
+    description: Record original MAC(B) timestamps of all OpenClaw files, including the uncollected workspace, auth and media (stat only).
+    supported_os: [linux, macos]
+    collector: stat
+    path: %user_home%/.openclaw*
+    exclude_path_pattern: ["*/node_modules", "*/node_modules/*"]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+    output_file: openclaw.bodyfile.txt
+  -
+    description: Hash collected OpenClaw files for integrity verification.
+    supported_os: [linux, macos]
+    collector: hash
+    path: %user_home%/.openclaw*
+    name_pattern: ["openclaw.json*", "openclaw.sqlite*", "openclaw-agent.sqlite*", "*.jsonl*", "sessions.json", "*.log*"]
+    exclude_path_pattern: ["*/node_modules", "*/node_modules/*"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/openclaw
+    output_file: openclaw_files
+  -
+    description: Export systemd journal entries of the OpenClaw gateway (system and per-user units) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _SYSTEMD_UNIT=openclaw-gateway.service _SYSTEMD_UNIT=openclaw.service + _SYSTEMD_USER_UNIT=openclaw-gateway.service _SYSTEMD_USER_UNIT=openclaw.service
+    output_directory: /alibitrace/openclaw
+    output_file: journal_openclaw_units.json
+    compress_output_file: true
+
+  # ---------------------------------------------------------------- Ollama
+  # Same scope as AlibiTrace_Ollama_Runtime.tkape: CLI history, config, model
+  # manifests. Model blobs (GBs) get timestamps only. The Linux install runs
+  # the server as the "ollama" system user (no login shell, home
+  # /usr/share/ollama), so its store is collected by absolute path; a user
+  # running "ollama serve" themselves keeps it in ~/.ollama. Server logs go to
+  # the journal (one GIN line per API request, with time and client address).
+  -
+    description: Collect per-user Ollama CLI history, configuration and public identity key.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.ollama
+    name_pattern: ["history", "history.tmp", "server.json", "config.json", "id_ed25519.pub"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/ollama
+  -
+    description: Collect per-user Ollama model manifests (no blobs).
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.ollama/models/manifests %user_home%/.ollama/models/manifests-v2
+    file_type: [f, l]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/ollama
+  -
+    description: Collect the Ollama service store (configuration, public identity key, model manifests; no blobs).
+    supported_os: [linux]
+    collector: file
+    path: /usr/share/ollama/.ollama
+    name_pattern: ["history", "history.tmp", "server.json", "config.json", "id_ed25519.pub"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+    output_directory: /alibitrace/ollama
+  -
+    description: Collect the Ollama service model manifests (no blobs).
+    supported_os: [linux]
+    collector: file
+    path: /usr/share/ollama/.ollama/models/manifests /usr/share/ollama/.ollama/models/manifests-v2
+    file_type: [f, l]
+    ignore_date_range: true
+    output_directory: /alibitrace/ollama
+  -
+    description: Record MAC(B) timestamps of per-user Ollama files, including model blobs (stat only), to date model pulls.
+    supported_os: [linux, macos]
+    collector: stat
+    path: %user_home%/.ollama
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/ollama
+    output_file: ollama.bodyfile.txt
+  -
+    description: Record MAC(B) timestamps of the Ollama service store, including model blobs (stat only).
+    supported_os: [linux]
+    collector: stat
+    path: /usr/share/ollama/.ollama
+    ignore_date_range: true
+    output_directory: /alibitrace/ollama
+    output_file: ollama_service.bodyfile.txt
+  -
+    description: Hash collected Ollama files for integrity verification.
+    supported_os: [linux]
+    collector: hash
+    path: %user_home%/.ollama /usr/share/ollama/.ollama
+    exclude_path_pattern: ["*/models/blobs", "*/models/blobs/*", "*/id_ed25519"]
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+    output_directory: /alibitrace/ollama
+    output_file: ollama_files
+  -
+    description: Export systemd journal entries of the Ollama server (system and per-user units) as JSON.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --no-pager -o json _SYSTEMD_UNIT=ollama.service + _SYSTEMD_USER_UNIT=ollama.service
+    output_directory: /alibitrace/ollama
+    output_file: journal_ollama.json
+    compress_output_file: true
+
+  # -------------------------------------------------------- All agents
+  -
+    description: Find relocated agent homes and model stores (HERMES_HOME, OPENCLAW_STATE_DIR, OLLAMA_MODELS) in system environment files and systemd units.
+    supported_os: [linux]
+    collector: command
+    command: grep -rsIE "HERMES_HOME|OPENCLAW_STATE_DIR|OPENCLAW_HOME|OLLAMA_MODELS" /etc/environment /etc/profile /etc/profile.d /etc/systemd
+    output_directory: /alibitrace/agents
+    output_file: home_overrides_system.txt
+  -
+    description: Find relocated agent homes and model stores in user shell profiles and user systemd units.
+    supported_os: [linux, macos]
+    collector: command
+    command: grep -rsIE "HERMES_HOME|OPENCLAW_STATE_DIR|OPENCLAW_HOME|OLLAMA_MODELS" %user_home%/.bashrc %user_home%/.profile %user_home%/.bash_profile %user_home%/.zshrc %user_home%/.config/systemd %user_home%/.config/environment.d
+    exclude_nologin_users: true
+    output_directory: /alibitrace/agents
+    output_file: home_overrides_users.txt
+  -
+    description: Record MAC(B) timestamps of agent binaries and launchers (stat only; the Ollama binary and GPU libraries are large).
+    supported_os: [linux, macos]
+    collector: stat
+    path: /usr/local/bin /usr/bin %user_home%/.local/bin %user_home%/.npm-global/bin
+    name_pattern: ["hermes", "hermes-*", "openclaw", "ollama"]
+    max_depth: 1
+    ignore_date_range: true
+    output_directory: /alibitrace/agents
+    output_file: launchers.bodyfile.txt
+  -
+    description: Snapshot running agent processes (Hermes, OpenClaw, Ollama) with start time and full command line.
+    supported_os: [linux, macos]
+    collector: command
+    command: ps -eo pid,ppid,user,lstart,etime,args | awk 'NR==1 || tolower($0) ~ /hermes|openclaw|ollama/' | grep -v awk
+    output_directory: /alibitrace/agents
+    output_file: processes.txt
+  -
+    description: Record TCP connections between agents and model backends (Ollama on 11434, OpenClaw gateway on 18789).
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "ss"
+    command: ss -tanp | awk 'NR==1 || tolower($0) ~ /hermes|openclaw|ollama|python|node|:11434|:18789/'
+    output_directory: /alibitrace/agents
+    output_file: connections.txt

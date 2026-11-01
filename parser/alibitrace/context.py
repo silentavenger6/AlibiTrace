@@ -31,6 +31,7 @@ class ParseContext:
     ollama_homes: list = field(default_factory=list)
     ollama_desktop_dirs: list = field(default_factory=list)
     ollama_model_roots: list = field(default_factory=list)
+    openclaw_homes: list = field(default_factory=list)
     output_dir: Optional[str] = None
     extract_attachments: bool = False
 

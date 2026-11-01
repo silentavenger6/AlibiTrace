@@ -247,6 +247,7 @@ class OllamaTests(unittest.TestCase):
                 self.assertFalse(any("blobs" in target["Path"] for target in doc["Targets"]))
             else:
                 self.assertIn("--app ollama", doc["Processors"][0]["CommandLine"])
+                self.assertIn('parse %sourceDirectory% --out %destinationDirectory%', doc["Processors"][0]["CommandLine"])
         module_spec = importlib.util.spec_from_file_location("metadata_target", solution / "scripts/build_ollama_metadata_target.py")
         target_module = importlib.util.module_from_spec(module_spec)
         module_spec.loader.exec_module(target_module)
@@ -272,7 +273,7 @@ class OllamaTests(unittest.TestCase):
                       ollama_model_roots=["D:/OllamaModels"])
         rows = [json.loads(line) for line in (self.out / "records.jsonl").read_text().splitlines()]
         self.assertEqual({r["app"] for r in rows}, {"hermes", "ollama"})
-        self.assertEqual(set(summary["selected_applications"]), {"hermes", "ollama"})
+        self.assertEqual(set(summary["selected_applications"]), {"hermes", "ollama", "openclaw"})
         self.assertTrue(validate_output(str(self.out))["valid"])
 
     def test_synthetic_ground_truth_scores_deleted_and_superseded_separately(self):
