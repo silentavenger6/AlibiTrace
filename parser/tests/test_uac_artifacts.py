@@ -4,25 +4,50 @@ import glob
 import os
 import unittest
 
-try:
-    import yaml
-except ImportError:  # dev-only dependency
-    yaml = None
-
 UAC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                        "Linux Solution", "uac")
 COLLECTORS = {"command", "file", "find", "hash", "stat"}
 OSES = {"all", "aix", "esxi", "freebsd", "linux", "macos", "netbsd", "netscaler", "openbsd", "solaris"}
 
 
-@unittest.skipIf(yaml is None, "PyYAML not installed")
+def uac_load(path):
+    """Read an artifact or profile the way UAC's parse_artifact.sh does, not as YAML:
+    everything after '#' is dropped, each line is 'key value', '-' starts an artifact,
+    and values are kept verbatim (UAC's own files are not valid YAML: %user_home%...)."""
+    doc, current = {}, None
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line == "-":
+                current = {}
+                doc["artifacts"].append(current)
+                continue
+            if line.startswith("- "):
+                doc["artifacts"].append(line[2:].strip())
+                continue
+            key, _, value = line.partition(":")
+            value = value.strip()
+            if value.startswith("[") and value.endswith("]"):
+                value = [v.strip().strip('"') for v in value[1:-1].split(",") if v.strip()]
+            elif value in ("true", "false"):
+                value = value == "true"
+            elif value.isdigit():
+                value = int(value)
+            if key == "artifacts" and value == "":
+                doc["artifacts"] = []
+            else:
+                (current if current is not None else doc)[key] = value
+    return doc
+
+
 class UacArtifactTests(unittest.TestCase):
     def artifacts(self):
         files = sorted(glob.glob(os.path.join(UAC_DIR, "artifacts", "alibitrace", "*.yaml")))
         self.assertTrue(files)
         for path in files:
-            with open(path, encoding="utf-8") as fh:
-                yield path, yaml.safe_load(fh)
+            yield path, uac_load(path)
 
     def test_artifact_structure(self):
         for path, doc in self.artifacts():
@@ -42,22 +67,49 @@ class UacArtifactTests(unittest.TestCase):
                 if a["collector"] in ("stat", "hash"):
                     self.assertTrue(a.get("output_file"), name)
 
+    def agents(self):
+        return uac_load(os.path.join(UAC_DIR, "artifacts", "alibitrace", "agents.yaml"))["artifacts"]
+
+    def test_paths_are_unquoted(self):
+        # UAC reads values verbatim: a quoted path keeps its quotes through eval,
+        # which stops %user_home% globs such as .hermes* from expanding.
+        for path, doc in self.artifacts():
+            for a in doc["artifacts"]:
+                for key in ("path", "output_directory"):
+                    self.assertNotRegex(str(a.get(key, "")), r"^['\"]", f"{path}: {a['description']}")
+
     def test_hermes_artifact_keeps_wal_logs_and_history(self):
-        with open(os.path.join(UAC_DIR, "artifacts", "alibitrace", "hermes.yaml"), encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh)
-        files = [a for a in doc["artifacts"] if a["collector"] == "file"][0]
+        hermes = [a for a in self.agents() if "%user_home%/.hermes*" in a.get("path", "")]
+        files = [a for a in hermes if a["collector"] == "file"][0]
         self.assertNotIn("name_pattern", files, "a name_pattern would drop state.db-wal, logs and history")
         excluded = files["exclude_path_pattern"]
         for d in ("hermes-agent", "tools", "installs"):
             self.assertIn(f"*/.hermes*/{d}/*", excluded)
-        self.assertTrue(any(a["collector"] == "stat" for a in doc["artifacts"]))
+        self.assertTrue(any(a["collector"] == "stat" for a in hermes))
+
+    def test_each_agent_has_its_own_output_directory(self):
+        # The Hermes parser reads every journal under hermes_execution/ as a Hermes log.
+        for a in self.agents():
+            self.assertTrue(a.get("output_directory"), a["description"])
+            if a["output_directory"] == "/alibitrace/hermes_execution":
+                self.assertNotRegex(a.get("command", "") + a.get("path", ""), "ollama|openclaw")
+
+    def test_openclaw_and_ollama_keep_sqlite_sidecars_and_skip_blobs(self):
+        names = [n for a in self.agents() if a["collector"] == "file" for n in a.get("name_pattern", [])]
+        self.assertIn("openclaw.sqlite*", names)
+        self.assertIn("openclaw-agent.sqlite*", names)
+        ollama_files = [a for a in self.agents() if a["collector"] == "file" and ".ollama" in a["path"]]
+        self.assertTrue(ollama_files)
+        for a in ollama_files:
+            self.assertNotIn("blobs", a["path"])
+            self.assertTrue(a.get("max_depth") == 1 or "manifests" in a["path"], a["description"])
 
     def test_profile_references_existing_artifacts(self):
-        with open(os.path.join(UAC_DIR, "profiles", "alibitrace.yaml"), encoding="utf-8") as fh:
-            prof = yaml.safe_load(fh)
+        prof = uac_load(os.path.join(UAC_DIR, "profiles", "alibitrace.yaml"))
         self.assertEqual(prof["name"], "alibitrace")
         self.assertIn("alibitrace/*", prof["artifacts"])
-        self.assertNotIn("files/applications/ai_tools/hermes.yaml", prof["artifacts"])
+        for builtin in ("hermes", "openclaw"):
+            self.assertNotIn(f"files/applications/ai_tools/{builtin}.yaml", prof["artifacts"])
 
 
 if __name__ == "__main__":
