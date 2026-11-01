@@ -233,7 +233,10 @@ class OllamaTests(unittest.TestCase):
     def test_kape_definitions_and_scoped_metadata_target_generation(self):
         import importlib.util
         import uuid
-        import yaml
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("install Windows Solution/requirements-dev.txt for YAML checks")
         solution = REPO / "Windows Solution"
         for relative in ("kape/Targets/AlibiTrace_Ollama_Desktop.tkape", "kape/Targets/AlibiTrace_Ollama_Runtime.tkape",
                          "kape/Modules/AlibiTrace_Ollama.mkape"):
