@@ -2,7 +2,6 @@
 # Share sample data privately, never through git.
 Linux Solution/hermes project/
 Windows Solution/*/evidence/
-*.zip
 *.tgz
 *.raw
 *.img
