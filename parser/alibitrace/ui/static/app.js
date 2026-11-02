@@ -295,8 +295,24 @@ function recordLink(id, label) {
   return h("button", { class: "linkish", type: "button", onclick: () => openDrawer(r, true) }, label || summarize(r, 90));
 }
 
+// What to call a session. A stored title wins; otherwise the label is derived from the
+// evidence and says so (basis), so a first prompt is never mistaken for a saved title.
+function sessionName(s) {
+  if (s?.rec?.content) return { text: s.rec.content, basis: null };
+  const prompt = s?.items.find(i => i.artifact_type === "message" && i.role === "user" && !i.extra?.synthetic && i.content);
+  if (prompt) return { text: `“${clip(oneLine(prompt.content), 120)}”`, basis: "first prompt" };
+  const native = s?.rec?.extra?.native_session_key;
+  if (native) return { text: native, basis: "session key" };
+  return { text: s?.rec ? "(no title or prompt)" : "(session record not recovered)", basis: null };
+}
 function sessionTitle(s) {
-  return s?.rec?.content || (s?.rec ? "(untitled session)" : "Session record not recovered");
+  return sessionName(s).text;
+}
+function sessionTitleEl(s, tag = "strong") {
+  const { text, basis } = sessionName(s);
+  if (!basis) return h(tag, null, text);
+  return h(tag, { class: "derived-title", title: `No title was stored for this session; showing its ${basis}` },
+    h("em", null, text), " ", h("span", { class: "badge outline tiny-badge" }, basis));
 }
 const APP_NAMES = { hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama" };
 function appName(app) {
@@ -777,7 +793,7 @@ function renderOverview(body) {
   // sessions
   const sessRows = idx.sessionList.map(s => h("tr", { class: "click", onclick: () => { location.hash = caseHash(cur.id, "conversations", s.sid); } },
     h("td", { class: "faint" }, s.n),
-    h("td", null, h("strong", null, sessionTitle(s)), h("div", { class: "faint mono" }, s.sid)),
+    h("td", null, sessionTitleEl(s), h("div", { class: "faint mono" }, s.sid)),
     h("td", { class: "nowrap" }, badge("accent", sessionAgent(s))),
     h("td", null, badge("outline", channelLabel(s.rec?.channel || s.items[0]?.channel))),
     h("td", { class: "nowrap muted" }, s.start != null ? fmtTs(new Date(s.start).toISOString()) : "–"),
@@ -851,7 +867,7 @@ function renderConversations(body, sid) {
       class: "session-item", type: "button", "aria-current": String(s === sess),
       onclick: () => { location.hash = caseHash(state.cur.id, "conversations", s.sid); },
     },
-      h("div", { class: "t" }, sessionTitle(s)),
+      h("div", { class: "t" }, sessionTitleEl(s, "span")),
       h("div", { class: "s" },
         h("span", null, s.start != null ? fmtTs(new Date(s.start).toISOString()) : "no time"),
         badge("accent", sessionAgent(s)),
@@ -906,7 +922,7 @@ function sessionCard(s) {
   const idx = state.cur.idx;
   const card = h("div", { class: "card session-card" });
   card.append(h("div", { class: "row" },
-    h("h2", null, sessionTitle(s)),
+    sessionTitleEl(s, "h2"),
     r ? provBadge(r) : h("span", { class: "badge rec" }, "No session row: rebuilt from messages and logs"),
     h("span", { class: "spacer" }), r ? inspectBtn(r) : null));
   const kv = [];
@@ -1208,7 +1224,7 @@ function exportActions(rows) {
     const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
     const s = idx.sessions.get(r.session_id);
     const v = {
-      ...r, n: r._n, local_time: fmtTs(r.timestamp_utc), session_title: sessionTitle(s), agent: agentLabel(r, s),
+      ...r, n: r._n, local_time: fmtTs(r.timestamp_utc), session_title: s?.rec?.content || "", agent: agentLabel(r, s),
       tool_status: res?.tool_status || r.tool_status, tool_result: res?.tool_result,
     };
     lines.push(cols.map(c => esc(v[c])).join(","));

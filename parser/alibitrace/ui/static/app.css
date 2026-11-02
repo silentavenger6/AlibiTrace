@@ -170,6 +170,8 @@ h3 { font-size: 14px; font-weight: 650; }
 .badge.carved { background: var(--carved-bg); color: var(--carved); }
 .badge.accent { background: var(--accent-weak); color: var(--accent-text); }
 .badge.outline { background: transparent; border-color: var(--border-strong); }
+.derived-title em { font-weight: 500; }
+.badge.tiny-badge { height: 17px; font-size: 10.5px; padding: 0 5px; color: var(--muted); font-weight: 500; font-style: normal; vertical-align: 1px; }
 .badge.tool { background: var(--tool-bg); color: var(--tool); font-family: var(--mono); font-weight: 600; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
 .spinner {
