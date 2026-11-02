@@ -94,7 +94,7 @@ const state = {
   utc: false,
   poll: null,
   conv: { logs: false, thinking: false, outputs: false, q: "" },
-  act: { q: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 },
+  act: { q: "", agent: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 },
   tl: { q: "", sid: "", prov: "", types: null, routine: false, limit: 400 },
   pendingScroll: null,
   drawerStack: [],
@@ -297,6 +297,23 @@ function recordLink(id, label) {
 
 function sessionTitle(s) {
   return s?.rec?.content || (s?.rec ? "(untitled session)" : "Session record not recovered");
+}
+const APP_NAMES = { hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama" };
+function appName(app) {
+  return APP_NAMES[app] || (app ? app.charAt(0).toUpperCase() + app.slice(1) : "");
+}
+// "OpenClaw · coordinator": the application, then its agent or profile where one is recorded.
+function agentLabel(r, s) {
+  if (!r) return "";
+  const sub = r.extra?.agent_id || s?.rec?.extra?.agent_id || s?.rec?.extra?.profile_name;
+  return [appName(r.app), sub].filter(Boolean).join(" · ");
+}
+function sessionAgent(s) {
+  return agentLabel(s?.rec || s?.items[0], s);
+}
+// A badge only when there is something to say; an empty pill reads as a rendering fault.
+function badge(cls, text) {
+  return text ? h("span", { class: `badge ${cls}` }, text) : h("span", { class: "faint" }, "–");
 }
 function channelLabel(ch) {
   if (!ch) return "";
@@ -582,7 +599,7 @@ function uploadPanel() {
 // ---------------------------------------------------------------- case shell
 async function loadCase(id) {
   if (state.cur?.id !== id) {
-    state.act = { q: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 };
+    state.act = { q: "", agent: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 };
     state.tl = { q: "", sid: "", prov: "", types: null, routine: false, limit: 400 };
     state.conv.q = "";
   }
@@ -761,7 +778,8 @@ function renderOverview(body) {
   const sessRows = idx.sessionList.map(s => h("tr", { class: "click", onclick: () => { location.hash = caseHash(cur.id, "conversations", s.sid); } },
     h("td", { class: "faint" }, s.n),
     h("td", null, h("strong", null, sessionTitle(s)), h("div", { class: "faint mono" }, s.sid)),
-    h("td", null, h("span", { class: "badge outline" }, channelLabel(s.rec?.channel || s.items[0]?.channel))),
+    h("td", { class: "nowrap" }, badge("accent", sessionAgent(s))),
+    h("td", null, badge("outline", channelLabel(s.rec?.channel || s.items[0]?.channel))),
     h("td", { class: "nowrap muted" }, s.start != null ? fmtTs(new Date(s.start).toISOString()) : "–"),
     h("td", { class: "nowrap" }, fmtN(s.prompts)),
     h("td", { class: "nowrap" }, fmtN(s.msgs)),
@@ -770,7 +788,7 @@ function renderOverview(body) {
   body.append(h("div", { class: "section" },
     h("div", { class: "section-title" }, h("h2", null, "Sessions"), h("span", { class: "muted" }, `times in ${tzLabel()}`)),
     h("div", { class: "card" }, sessRows.length ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
-      h("thead", null, h("tr", null, ["#", "Session", "Channel", "Started", "Prompts", "Messages", "Actions", "Recovery"].map(t => h("th", null, t)))),
+      h("thead", null, h("tr", null, ["#", "Session", "Agent", "Channel", "Started", "Prompts", "Messages", "Actions", "Recovery"].map(t => h("th", null, t)))),
       h("tbody", null, sessRows))) : h("div", { class: "empty" }, "No agent sessions were found in this collection."))));
 
   // evidence + recovery
@@ -836,7 +854,8 @@ function renderConversations(body, sid) {
       h("div", { class: "t" }, sessionTitle(s)),
       h("div", { class: "s" },
         h("span", null, s.start != null ? fmtTs(new Date(s.start).toISOString()) : "no time"),
-        h("span", { class: "badge outline" }, channelLabel(s.rec?.channel || s.items[0]?.channel)),
+        badge("accent", sessionAgent(s)),
+        badge("outline", channelLabel(s.rec?.channel || s.items[0]?.channel)),
         h("span", null, `${fmtN(s.msgs)} msgs · ${fmtN(s.calls)} actions`),
         s.notIntact ? h("span", { class: "badge rec" }, "recovered") : null))));
   const main = h("div");
@@ -892,6 +911,7 @@ function sessionCard(s) {
     h("span", { class: "spacer" }), r ? inspectBtn(r) : null));
   const kv = [];
   const pair = (k, v) => { if (v != null && v !== "") kv.push(h("dt", null, k), h("dd", null, v)); };
+  pair("Agent", sessionAgent(s));
   pair("Session ID", h("span", { class: "mono" }, s.sid));
   pair("Channel", [channelLabel(r?.channel || s.items[0]?.channel), x.display_name ? ` · ${x.display_name}` : "", x.user_id ? ` (user ${x.user_id})` : ""].join(""));
   pair("Started", r?.timestamp_utc ? fmtTs(r.timestamp_utc) : s.first != null ? fmtTs(new Date(s.first).toISOString()) : null);
@@ -1098,7 +1118,12 @@ function eventItem(r) {
 function renderActions(body) {
   const cur = state.cur, idx = cur.idx, f = state.act;
   const tools = {};
-  for (const r of idx.actions) tools[r.tool_name || "?"] = (tools[r.tool_name || "?"] || 0) + 1;
+  const agents = {};
+  for (const r of idx.actions) {
+    tools[r.tool_name || "?"] = (tools[r.tool_name || "?"] || 0) + 1;
+    const a = agentLabel(r, idx.sessions.get(r.session_id));
+    agents[a] = (agents[a] || 0) + 1;
+  }
   const sel = (k, label, opts) => {
     const s = h("select", { class: "input", "aria-label": label }, opts.map(([v, t]) => h("option", { value: v, selected: f[k] === v || null }, t)));
     s.addEventListener("change", () => { f[k] = s.value; f.limit = 300; draw(); });
@@ -1112,6 +1137,7 @@ function renderActions(body) {
   const csv = h("button", { class: "btn small", type: "button" }, "Export CSV");
   body.append(h("div", { class: "card filters" },
     h("label", { class: "field grow" }, h("span", null, "Search"), q),
+    sel("agent", "Agent", [["", "All agents"], ...Object.entries(agents).sort((a, b) => b[1] - a[1]).map(([a, n]) => [a, `${a || "?"} (${n})`])]),
     sel("tool", "Tool", [["", "All tools"], ...Object.entries(tools).sort((a, b) => b[1] - a[1]).map(([t, n]) => [t, `${t} (${n})`])]),
     sel("attr", "Why", [["", "Any reason"], ...Object.keys(ATTR).map(k => [k, ATTR[k][0]])]),
     sel("sid", "Session", [["", "All sessions"], ...idx.sessionList.map(s => [s.sid, `${s.n}. ${clip(sessionTitle(s), 40)}`])]),
@@ -1125,6 +1151,7 @@ function renderActions(body) {
   function filtered() {
     const ql = f.q.toLowerCase();
     return idx.actions.filter(r =>
+      (!f.agent || agentLabel(r, idx.sessions.get(r.session_id)) === f.agent) &&
       (!f.tool || (r.tool_name || "?") === f.tool) &&
       (!f.attr || (r.attribution || "unattributed") === f.attr) &&
       (!f.sid || r.session_id === f.sid) &&
@@ -1144,6 +1171,7 @@ function renderActions(body) {
       return h("tr", { class: "click", onclick: () => openDrawer(r) },
         h("td", { class: "num" }, r._n),
         h("td", { class: "time" }, fmtTs(r.timestamp_utc)),
+        h("td", { class: "nowrap" }, badge("accent", agentLabel(r, s))),
         h("td", null, h("span", { class: "badge tool" }, r.tool_name || "?")),
         h("td", { class: "what" }, clip(actionSummary(r), 240),
           r.originating_instruction_text ? h("div", { class: "sub" }, "For: ", h("q", null, clip(oneLine(r.originating_instruction_text), 120))) : null),
@@ -1160,7 +1188,7 @@ function renderActions(body) {
       ? h("div", { class: "empty" }, h("button", { class: "btn", type: "button", onclick: () => { f.limit += 500; draw(); } }, `Show ${fmtN(Math.min(500, rows.length - f.limit))} more`))
       : null;
     tableCard.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table actions-table" },
-      h("thead", null, h("tr", null, ["#", `Time (${tzLabel()})`, "Tool", "What it did", "Why", "Result", "Session", "Source"].map(t => h("th", null, t)))),
+      h("thead", null, h("tr", null, ["#", `Time (${tzLabel()})`, "Agent", "Tool", "What it did", "Why", "Result", "Session", "Source"].map(t => h("th", null, t)))),
       h("tbody", null, body))), more);
   }
   csv.addEventListener("click", () => exportActions(filtered()));
@@ -1169,7 +1197,7 @@ function renderActions(body) {
 
 function exportActions(rows) {
   const idx = state.cur.idx;
-  const cols = ["n", "timestamp_utc", "local_time", "session_id", "session_title", "tool_name", "tool_args", "attribution", "attribution_basis",
+  const cols = ["n", "timestamp_utc", "local_time", "session_id", "session_title", "app", "agent", "tool_name", "tool_args", "attribution", "attribution_basis",
     "trigger_is_external_content", "originating_instruction_text", "tool_status", "tool_result", "provenance", "source_original_path", "sqlite_rowid", "record_id"];
   const esc = v => {
     const s = v == null ? "" : String(v);
@@ -1180,7 +1208,7 @@ function exportActions(rows) {
     const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
     const s = idx.sessions.get(r.session_id);
     const v = {
-      ...r, n: r._n, local_time: fmtTs(r.timestamp_utc), session_title: sessionTitle(s),
+      ...r, n: r._n, local_time: fmtTs(r.timestamp_utc), session_title: sessionTitle(s), agent: agentLabel(r, s),
       tool_status: res?.tool_status || r.tool_status, tool_result: res?.tool_result,
     };
     lines.push(cols.map(c => esc(v[c])).join(","));
@@ -1297,7 +1325,7 @@ function openDrawer(r, push = false, back = false) {
     ["Time (UTC)", r.timestamp_utc],
     ["Time comes from", r.timestamp_origin],
     ["Session", s ? h("span", null, `${s.n}. ${sessionTitle(s)} `, h("span", { class: "faint mono" }, r.session_id)) : r.session_id],
-    ["Channel", r.channel], ["Model", r.model], ["Run", r.run_id], ["Sequence", r.sequence], ["Host", r.host],
+    ["Agent", agentLabel(r, s)], ["Channel", r.channel], ["Model", r.model], ["Run", r.run_id], ["Sequence", r.sequence], ["Host", r.host],
   ])));
   if (s && ["message", "tool_call", "tool_result", "file_operation", "log_event"].includes(r.artifact_type)) {
     parts[0].append(h("div", { class: "row more" }, h("button", { class: "btn small", type: "button", onclick: () => showInConversation(r) }, "Show in conversation")));
