@@ -778,14 +778,18 @@ class HermesHome:
                                    else "inferred: first message of its session")
             if c["ts"] is None:
                 if pts is not None:
-                    c["ts"], c["ts_origin"] = pts, (f"estimated: the full-text index keeps no time; set to the time "
-                                                    f"of the preceding message {pid} so it sorts in order")
+                    # offset by the id distance (microseconds) so that ties never reorder a
+                    # call before the result it follows
+                    c["ts"] = pts + timedelta(microseconds=mid - pid)
+                    c["ts_origin"] = (f"estimated: the full-text index keeps no time; set just after the time "
+                                      f"of the preceding message {pid} so it sorts in order")
                 elif c["sid"]:
                     nd = next(((i, kdt(known[i])) for i in known_ids if i > mid and ksid(known[i]) == c["sid"]
                                and kdt(known[i])), None)
                     if nd:
-                        c["ts"], c["ts_origin"] = nd[1], (f"estimated: the full-text index keeps no time; set to the "
-                                                          f"time of the next message {nd[0]} so it sorts in order")
+                        c["ts"] = nd[1] - timedelta(microseconds=nd[0] - mid)
+                        c["ts_origin"] = (f"estimated: the full-text index keeps no time; set just before the "
+                                          f"time of the next message {nd[0]} so it sorts in order")
             self._emit_fts(c, stats)
         self.summary.setdefault("fts_recovery", {}).update(stats)
 

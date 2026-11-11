@@ -163,7 +163,9 @@ The index stores no session/role/time, so these are inferred and recorded in
 within the neighbouring stored-message time window (original case restored from
 those); session from neighbouring ids; role from tool-call/tool-name columns,
 trigram absence (tool rows are excluded from the trigram index) or the preceding
-role; non-user times are estimates copied from the preceding message for ordering.
+role; non-user times are estimates: the preceding message's time plus the id
+distance in microseconds, so equal times never sort a call before its prior result
+(attribution tie-breaks calls before results).
 Tool names are rejoined from words (index splits `_`); call ids are lost, so rebuilt
 results do not pair with calls. Rows already recovered get `extra.fts_indexed_in`,
 and `extra.fts_text` when their stored copy is partial. Attribution compares
