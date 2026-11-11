@@ -88,6 +88,8 @@ class HermesHome(StateMixin, LogsMixin, ConfigMixin):
         self.log_seen: set = set()
         self.routing_sessions: dict = {}
         self.cron_jobs: dict = {}
+        self.fts_rows: dict = {}
+        self.fts_tables: dict = {}
         self.db_path = self.p("state.db")
         self.wal_path = self.db_path + "-wal"
         self.tz: LocalTime = ctx.local_tz()
@@ -130,6 +132,7 @@ class HermesHome(StateMixin, LogsMixin, ConfigMixin):
         self._journal()
         self._history()
         self._resolve_timezone()
+        self._fts_messages()
         self._emit_logs()
         self._emit_history()
         self._missing_sessions()

@@ -208,8 +208,10 @@ def _attribute_session(sid: str, items: list, session: Optional[Record], runs_by
     def by_text(prefix: str, s: Record, pool: list, exact: bool = False) -> Optional[Record]:
         best, best_gap = None, None
         for c in pool:
-            ct = _norm(c.content)
-            if (exact and ct != prefix) or (not exact and prefix and not ct.startswith(prefix)):
+            ct, p = _norm(c.content), prefix
+            if c.provenance == "recovered_fts":  # index text is lower-cased
+                ct, p = ct.lower(), p.lower()
+            if (exact and ct != p) or (not exact and p and not ct.startswith(p)):
                 continue
             gap = _gap(c, s)
             gap = MATCH_WINDOW_S if gap is None else gap
