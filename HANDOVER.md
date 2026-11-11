@@ -143,6 +143,43 @@ then controlled real Windows evidence and elevated KAPE validation. Existing-rep
 UI import remains pending independently. Session totals include separate legacy
 surfaces/windows and must not be presented as active-chat counts.
 
+## Hermes deleted messages from the FTS5 index — 2026-11-11
+
+New shared module `parser/alibitrace/sqlite/fts5.py` decodes FTS5 leaf pages
+(segment rowids, leaf header/footer, prefix-compressed terms, delta doclists,
+poslists, continuation across consecutive leaves) and rebuilds row text from
+postings: trigram indexes per character (lower-cased unless case_sensitive),
+other tokenizers as word sequences. Sources: live `_data` blocks (originals plus
+delete tombstones, both retained until merge) and `_data` row versions from a
+**separate** recovery pass. Carving the generic `(id, block)` signature together
+with messages stole message cells on freelist pages, so it must stay a separate
+pass; carved blocks must pass `plausible_leaf` and are assigned by term shape.
+
+`apps/hermes.py` (`_fts_rebuild`, `_fts_messages`) emits provenance
+**`recovered_fts`** (added to schema enum; `record.schema.json` regenerated) for
+message ids missing from `messages` and not already recovered from SQLite pages.
+The index stores no session/role/time, so these are inferred and recorded in
+`extra.fts`: user prompts by matching agent.log turn starts and `.hermes_history`
+within the neighbouring stored-message time window (original case restored from
+those); session from neighbouring ids; role from tool-call/tool-name columns,
+trigram absence (tool rows are excluded from the trigram index) or the preceding
+role; non-user times are estimates copied from the preceding message for ordering.
+Tool names are rejoined from words (index splits `_`); call ids are lost, so rebuilt
+results do not pair with calls. Rows already recovered get `extra.fts_indexed_in`,
+and `extra.fts_text` when their stored copy is partial. Attribution compares
+`recovered_fts` text case-insensitively. UI: "Deleted · search index" badge and a
+help line on rebuilt items.
+
+Verified: 54 → 66 parser tests pass (1 skipped as before); `tests/test_fts5.py`
+uses delete + VACUUM so only index postings survive. Windows suite: 48 run, the one
+error is a pre-existing missing `pyyaml` in this environment (same with changes
+stashed). On a user-provided Linux UAC case with one deleted Hermes session (30
+message ids), SQLite page recovery was unchanged (21 rows) and the index rebuilt all
+30; the 6 rows recoverable both ways matched exactly after lower-casing; 9 new
+records were emitted. Not validated: indexes after automerge/`optimize`, secure-delete,
+detail=column/none, non-default trigram options, and superseded (updated) row text
+for live ids, which is not emitted.
+
 ## Immediate next task: view existing reports in the UI
 
 The user wants a readable analysis of **KAPE module output**. Currently the UI

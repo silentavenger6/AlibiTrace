@@ -106,6 +106,7 @@ const PROV = {
   recovered_stale_page: ["Deleted · stale page", "rec"],
   recovered_freelist: ["Deleted · freelist", "rec"],
   recovered_freeblock: ["Deleted · freeblock", "rec"],
+  recovered_fts: ["Deleted · search index", "rec"],
   log_only: ["Log only", "log"],
   carved_swap: ["Carved · swap", "carved"],
   carved_unallocated: ["Carved · unallocated", "carved"],
@@ -997,7 +998,15 @@ function messageItem(r) {
   } else if (!r.extra?.reasoning) {
     el.append(h("div", { class: "faint" }, "(no text)"));
   }
+  if (r.provenance === "recovered_fts") el.append(ftsHelp(r));
   return el;
+}
+
+function ftsHelp(r) {
+  const f = r.extra?.fts || {};
+  const bits = ["Rebuilt from the search index after deletion", f.case, f.complete === false ? `partial (${f.coverage})` : null,
+    f.session_basis ? `session: ${f.session_basis}` : null, f.role_basis ? `role: ${f.role_basis}` : null];
+  return h("div", { class: "help" }, bits.filter(Boolean).join(" · ") + ".");
 }
 
 function argsView(r) {
@@ -1068,7 +1077,9 @@ function callItem(r) {
   } else {
     el.append(h("div", { class: "help" }, r.provenance === "log_only"
       ? "Known only from the agent log: the arguments and output were not stored."
-      : "No stored output for this call."));
+      : r.provenance === "recovered_fts"
+        ? "Rebuilt from the search index: arguments are the indexed words only and the call id is lost, so any rebuilt output appears separately below."
+        : "No stored output for this call."));
   }
   return el;
 }

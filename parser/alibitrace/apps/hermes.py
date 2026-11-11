@@ -31,14 +31,16 @@ import os
 import posixpath
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..context import ParseContext
 from ..miniyaml import flatten
 from ..schema import Record
+from ..sqlite.fts5 import GAP, RowidFilter, data_table_specs, fts5_tables, recover_fts5_text
 from ..sqlite.recover import recover, table_signature
-from ..timeutil import LocalTime, epoch_to_iso, format_offset, iso, iso_from_aware_string, majority_offset
+from ..timeutil import (LocalTime, epoch_to_iso, format_offset, iso, iso_from_aware_string, majority_offset,
+                        parse_iso)
 from . import hermes_formats as fmt
 
 APP = "hermes"
@@ -119,6 +121,13 @@ def _json(text):
         return None
 
 
+def _note(r: Record, text: str) -> None:
+    r.notes = f"{r.notes}; {text}" if r.notes else text
+
+
+_SLACK = timedelta(seconds=5)  # log/history times vs neighbouring stored message times
+
+
 def _tool_status(result: Optional[str]) -> str:
     """Outcome reported inside a Hermes tool result (JSON with success/error/exit_code)."""
     data = _json(result)
@@ -179,6 +188,8 @@ class HermesHome:
         self.log_seen: set = set()
         self.routing_sessions: dict = {}
         self.cron_jobs: dict = {}
+        self.fts_rows: dict = {}         # message id -> {fts table: RowText}, rows missing from messages
+        self.fts_tables: dict = {}       # fts table name -> Fts5Table
         self.db_path = self.p("state.db")
         self.wal_path = self.db_path + "-wal"
         self.tz: LocalTime = ctx.local_tz()
@@ -221,6 +232,7 @@ class HermesHome:
         self._journal()
         self._history()
         self._resolve_timezone()
+        self._fts_messages()
         self._emit_logs()
         self._emit_history()
         self._missing_sessions()
@@ -526,6 +538,7 @@ class HermesHome:
             return
         self.summary["recovery"] = {k: v for k, v in stats.items() if k != "wal"}
         self.summary["wal"] = stats.get("wal")
+        self._fts_rebuild(conn, db_bytes, wal_bytes)
         prior_versions: dict = {}
         # deleted sessions first, so recovered messages pick up their channel and model
         versions = sorted(versions, key=lambda v: 0 if v.table == "sessions" else 1)
@@ -558,6 +571,293 @@ class HermesHome:
                          content=f"an earlier version of session {sid} counted {max(counts)} messages; "
                                  f"it now counts {cur}",
                          extra={"earlier_counts": counts, "current": cur}, **self.where(self.db_path))
+
+    # -- deleted messages rebuilt from the full-text index -------------------------------------
+    def _fts_rebuild(self, conn: sqlite3.Connection, db_bytes: bytes, wal_bytes: Optional[bytes]) -> None:
+        """Text of message ids absent from the messages table, from messages_fts and
+        messages_fts_trigram postings (live segments, tombstones and recovered blocks).
+        The index blocks get their own recovery pass: their two-column signature is so
+        generic that carving it alongside messages would let it claim message bytes."""
+        fts = fts5_tables(conn)
+        if not fts:
+            return
+        try:
+            live = {r[0] for r in conn.execute("SELECT id FROM messages") if isinstance(r[0], int)}
+            seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'messages'").fetchone()
+        except sqlite3.DatabaseError:
+            return
+        top = max([0, *live, *(seq[:1] if seq and isinstance(seq[0], int) else [])])
+        try:
+            versions, _ = recover(db_bytes, wal_bytes, conn, data_table_specs(fts))
+            rows, stats = recover_fts5_text(conn, fts, RowidFilter(top, live), versions)
+        except Exception as exc:  # never stop the parse
+            self.ctx.warn(f"{self.db_path}: full-text index recovery failed: {exc}")
+            return
+        self.fts_tables = {t.name: t for t in fts}
+        self.fts_rows = rows
+        self.summary["fts_recovery"] = stats
+
+    def _fts_pick(self, texts: dict, column: str) -> Optional[dict]:
+        """Best rebuilt text of COLUMN: per-character (trigram) indexes before word indexes."""
+        order = sorted(texts.items(), key=lambda kv: 0 if self.fts_tables[kv[0]].per_character else 1)
+        for name, rt in order:
+            text = rt.columns.get(column)
+            if text and text.strip(GAP + " "):
+                found, span = rt.coverage[column]
+                return {"text": text, "table": name, "per_character": self.fts_tables[name].per_character,
+                        "complete": found == span, "coverage": f"{found}/{span}",
+                        "conflicts": rt.conflicts.get(column, 0)}
+        return None
+
+    def _fts_messages(self) -> None:
+        """Emit messages whose rows are gone from state.db but whose text survives in the
+        full-text index. The index keeps no session, role or time, so these are inferred:
+        user prompts from agent.log turn starts and .hermes_history (which also restore the
+        original case), the rest from neighbouring message ids."""
+        if not self.fts_rows:
+            return
+        known: dict = {}
+        for r in self.records:
+            if (r.sqlite_table == "messages" and isinstance(r.sqlite_rowid, int)
+                    and r.artifact_type in ("message", "tool_call", "tool_result")):
+                known.setdefault(r.sqlite_rowid, []).append(r)
+        stats = {"messages_rebuilt": 0, "matched_recovered_rows": 0, "without_session": 0,
+                 "case_restored": 0, "partial": 0}
+
+        cands: dict = {}
+        for mid in sorted(self.fts_rows):
+            texts = self.fts_rows[mid]
+            content = self._fts_pick(texts, "content")
+            if mid in known:  # the row itself was recovered: the index confirms or completes it
+                stats["matched_recovered_rows"] += 1
+                for r in known[mid]:
+                    r.extra["fts_indexed_in"] = sorted(texts)
+                    body = r.tool_result if r.artifact_type == "tool_result" else r.content
+                    if r.artifact_type != "tool_call" and content and (r.content_truncated or not body):
+                        r.extra["fts_text"] = self.clip(content["text"])[0]
+                        _note(r, f"stored copy is partial; text rebuilt from {content['table']} is in extra.fts_text")
+                continue
+            c = {"id": mid, "content": content, "tool_name": self._fts_pick(texts, "tool_name"),
+                 "tool_calls": self._fts_pick(texts, "tool_calls"), "role": None, "role_basis": None,
+                 "sid": None, "sid_basis": None, "ts": None, "ts_origin": None, "restored": None,
+                 "tables": sorted(texts), "sources": sorted(set().union(*(rt.sources for rt in texts.values())))}
+            in_per_char = any(self.fts_tables[n].per_character for n in texts)
+            if c["tool_calls"]:
+                c["role"], c["role_basis"] = "assistant", "its tool calls are indexed"
+            elif c["tool_name"] and not in_per_char:
+                c["role"], c["role_basis"] = "tool", ("a tool name is indexed and the row is absent from the "
+                                                      "trigram index, which leaves out tool output")
+            cands[mid] = c
+        if not cands:
+            self.summary.setdefault("fts_recovery", {}).update(stats)
+            return
+
+        def kdt(rs):
+            return next((d for r in rs if (d := parse_iso(r.timestamp_utc))), None)
+
+        def ksid(rs):
+            return next((r.session_id for r in rs if r.session_id), None)
+
+        def krole(rs):
+            if any(r.artifact_type == "tool_result" for r in rs):
+                return "tool"
+            return next((r.role for r in rs if r.artifact_type == "message" and r.role), "assistant")
+
+        known_ids = sorted(known)
+        known_dt = [(i, d) for i in known_ids if (d := kdt(known[i]))]
+
+        # 1. user prompts, matched to agent.log turn starts and .hermes_history entries in the
+        #    time window between the neighbouring stored messages
+        starts = [ev for ev in self.log_events if ev["kind"] == "turn_start" and ev["sid"]]
+        used_logs, used_hist = set(), set()
+        for mid, c in cands.items():
+            if c["role"] or not c["content"] or not c["content"]["per_character"]:
+                continue
+            text = fmt.normalise_for_preview(c["content"]["text"]).strip().lower()
+            lo = max((d for i, d in known_dt if i < mid), default=None)
+            hi = min((d for i, d in known_dt if i > mid), default=None)
+
+            def in_window(d):
+                return d is not None and (lo is None or d >= lo - _SLACK) and (hi is None or d <= hi + _SLACK)
+
+            log_ev = None
+            for n, ev in enumerate(starts):
+                if n in used_logs:
+                    continue
+                preview = ev["fields"].get("preview") or ""
+                prefix = fmt.normalise_for_preview(fmt.preview_prefix(preview)).strip().lower()
+                exact = not fmt.preview_truncated(preview)
+                if prefix and (text == prefix if exact else text.startswith(prefix)):
+                    d = parse_iso(self._local_iso(ev["dt"]))
+                    if in_window(d):
+                        log_ev = (n, ev, d)
+                        break
+            hist = None
+            for n, (hdt, prompt, _off) in enumerate(self.history):
+                if n in used_hist or fmt.normalise_for_preview(prompt).strip().lower() != text:
+                    continue
+                d = parse_iso(self._local_iso(hdt)) if hdt else None
+                if in_window(d) or (d is None and log_ev):
+                    hist = (n, prompt, d)
+                    break
+            if not log_ev and not hist:
+                continue
+            c["role"] = "user"
+            if log_ev:
+                used_logs.add(log_ev[0])
+                c["sid"], c["sid_basis"] = log_ev[1]["sid"], "agent.log turn start with the same prompt"
+                c["ts"], c["ts_origin"] = log_ev[2], "time of the matching agent.log turn start"
+                c["role_basis"] = "same text as an agent.log turn start"
+                preview = log_ev[1]["fields"].get("preview") or ""
+                if not fmt.preview_truncated(preview) and preview.lower() == c["content"]["text"]:
+                    c["restored"] = (preview, "agent.log turn start")
+            if hist:
+                used_hist.add(hist[0])
+                c["restored"] = (hist[1], ".hermes_history")
+                if hist[2] is not None:
+                    c["ts"], c["ts_origin"] = hist[2], "time of the matching .hermes_history entry"
+                c["role_basis"] = c["role_basis"] or "same text as a .hermes_history entry"
+
+        # 2. sessions from neighbouring ids: first where both neighbours agree, then by role
+        def neighbours(mid):
+            prev = nxt = None
+            for i in range(mid - 1, 0, -1):
+                if i in known and ksid(known[i]):
+                    prev = (i, ksid(known[i]))
+                    break
+                if i in cands and cands[i]["sid"]:
+                    prev = (i, cands[i]["sid"])
+                    break
+            top = max(max(known_ids, default=0), max(cands))
+            for i in range(mid + 1, top + 1):
+                if i in known and ksid(known[i]):
+                    nxt = (i, ksid(known[i]))
+                    break
+                if i in cands and cands[i]["sid"]:
+                    nxt = (i, cands[i]["sid"])
+                    break
+            return prev, nxt
+
+        for strict in (True, False):
+            changed = True
+            while changed:
+                changed = False
+                for mid, c in cands.items():
+                    if c["sid"]:
+                        continue
+                    prev, nxt = neighbours(mid)
+                    if prev and nxt and prev[1] == nxt[1]:
+                        c["sid"], c["sid_basis"] = prev[1], f"between messages {prev[0]} and {nxt[0]} of that session"
+                    elif not strict and c["role"] == "user" and nxt:
+                        c["sid"], c["sid_basis"] = nxt[1], f"user message just before message {nxt[0]} of that session"
+                    elif not strict and c["role"] != "user" and prev:
+                        c["sid"], c["sid_basis"] = prev[1], f"follows message {prev[0]} of that session"
+                    else:
+                        continue
+                    changed = True
+
+        # 3. remaining roles and times from the preceding message of the same session
+        def preceding(mid, sid):
+            for i in range(mid - 1, 0, -1):
+                if i in cands and cands[i]["sid"] == sid:
+                    return cands[i]["role"], cands[i]["ts"], i
+                if i in known and ksid(known[i]) == sid:
+                    return krole(known[i]), kdt(known[i]), i
+            return None, None, None
+
+        for mid, c in cands.items():
+            prole, pts, pid = preceding(mid, c["sid"]) if c["sid"] else (None, None, None)
+            if not c["role"]:
+                if prole in ("user", "tool"):
+                    c["role"] = "assistant"
+                elif prole == "assistant":
+                    c["role"] = "user"
+                else:
+                    c["role"] = "user"
+                c["role_basis"] = (f"inferred: message {pid} before it is {prole}" if prole
+                                   else "inferred: first message of its session")
+            if c["ts"] is None:
+                if pts is not None:
+                    c["ts"], c["ts_origin"] = pts, (f"estimated: the full-text index keeps no time; set to the time "
+                                                    f"of the preceding message {pid} so it sorts in order")
+                elif c["sid"]:
+                    nd = next(((i, kdt(known[i])) for i in known_ids if i > mid and ksid(known[i]) == c["sid"]
+                               and kdt(known[i])), None)
+                    if nd:
+                        c["ts"], c["ts_origin"] = nd[1], (f"estimated: the full-text index keeps no time; set to the "
+                                                          f"time of the next message {nd[0]} so it sorts in order")
+            self._emit_fts(c, stats)
+        self.summary.setdefault("fts_recovery", {}).update(stats)
+
+    def _emit_fts(self, c: dict, stats: dict) -> None:
+        sid, role = c["sid"], c["role"]
+        info = self.sessions.get(sid, {})
+        content = c["content"]
+        text = content["text"] if content else None
+        case = None
+        if c["restored"] and text:
+            text, case = c["restored"][0], f"original case restored from {c['restored'][1]}"
+            stats["case_restored"] += 1
+        elif content and content["per_character"] and not self.fts_tables[content["table"]].case_sensitive:
+            case = "lower-cased by the index"
+        elif content:
+            case = "indexed words only: punctuation and case are lost"
+        complete = bool(content and content["complete"])
+        parts = [f"deleted message rebuilt from the full-text search index ({', '.join(c['tables'])})"]
+        if case:
+            parts.append(case)
+        if content and not complete:
+            parts.append(f"partial: {content['coverage']} positions survive, {GAP} marks the gaps")
+            stats["partial"] += 1
+        if content and content["conflicts"]:
+            parts.append("postings of more than one version of this row overlap; text may mix versions")
+        parts.append(f"role: {c['role_basis']}")
+        parts.append(f"session: {c['sid_basis'] or 'unknown'}")
+        if not sid:
+            stats["without_session"] += 1
+        extra = {"fts": {"indexes": c["tables"], "sources": c["sources"], "role_basis": c["role_basis"],
+                         "session_basis": c["sid_basis"], "case": case,
+                         "coverage": content["coverage"] if content else None, "complete": complete}}
+        if role == "user" and text and text.lstrip().lower().startswith(tuple(p.lower() for p in SYNTHETIC_USER_PREFIXES)):
+            extra["synthetic"] = "continuation prompt injected by Hermes, not typed by the user"
+        common = dict(provenance="recovered_fts", session_id=sid, sequence=c["id"], sqlite_table="messages",
+                      sqlite_rowid=c["id"], timestamp_utc=iso(c["ts"]) if c["ts"] else None,
+                      timestamp_origin=c["ts_origin"], channel=info.get("channel"), model=info.get("model"),
+                      notes="; ".join(parts), **self.where(self.db_path))
+        body, cut = self.clip(text)
+        cut = cut or bool(content and not complete)
+        if role == "tool":
+            name, how = self._fts_tool_name(c["tool_name"]["text"] if c["tool_name"] else None)
+            self.add("tool_result", role="tool", tool_name=name, tool_result=body, content_truncated=cut,
+                     extra=extra, **dict(common, notes=common["notes"] + (f"; tool name {how}" if how else "")))
+        else:
+            if text or not c["tool_calls"]:
+                self.add("message", role=role, content=body, content_truncated=cut, extra=extra, **common)
+            if c["tool_calls"]:
+                words = c["tool_calls"]["text"]
+                m = re.search(r"\bfunction name (.+?) arguments\b", words)
+                name, how = self._fts_tool_name(m.group(1) if m else None)
+                args = words.split(" arguments ", 1)[1] if " arguments " in words else words
+                self.add("tool_call", role="assistant", tool_name=name, tool_args=self.red.text(args),
+                         extra=dict(extra, call_index=0, tool_calls_words=self.clip(words, 20000)[0]),
+                         **dict(common, notes=common["notes"] + "; arguments are the indexed words (punctuation "
+                                "lost); call id not recoverable" + (f"; tool name {how}" if how else "")))
+        stats["messages_rebuilt"] += 1
+
+    def _fts_tool_name(self, words: Optional[str]) -> tuple:
+        """Tool name from index words, which split it at '_' and '-'. Returns (name, note)."""
+        if not words or GAP in words:
+            return None, None
+        parts = words.split()
+        if len(parts) == 1:
+            return parts[0], None
+        if not hasattr(self, "_tool_names"):
+            self._tool_names = {r.tool_name for r in self.records if r.tool_name}
+            self._tool_names |= {ev["fields"].get("tool") for ev in self.log_events if ev["fields"].get("tool")}
+        for sep in ("_", "-", ""):
+            if sep.join(parts) in self._tool_names:
+                return sep.join(parts), "matched to a tool name used elsewhere in this Hermes home"
+        return "_".join(parts), "rejoined with '_' (separator not stored in the index)"
 
     # -- logs ------------------------------------------------------------------------------
     def _log_files(self) -> list:

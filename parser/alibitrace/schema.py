@@ -39,6 +39,8 @@ PROVENANCE_HELP = {
     "recovered_stale_page": "a row in a main-database page that the write-ahead log has since replaced",
     "recovered_freelist": "a row in a database page freed by a delete",
     "recovered_freeblock": "a row carved from free space inside a page; often partial, row id lost",
+    "recovered_fts": ("a deleted row's text rebuilt from the postings of its full-text search index; "
+                      "lower-cased unless restored from logs, session, role and time inferred"),
     "log_only": "reconstructed from application logs; no stored copy survives",
     "carved_swap": "carved from a swap file or partition",
     "carved_unallocated": "carved from unallocated disk space",
