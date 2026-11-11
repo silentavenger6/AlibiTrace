@@ -21,7 +21,8 @@ from alibitrace.pipeline import run
 class OllamaTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        # resolve() so comparisons against resolved paths hold when TEMP is an 8.3 short path
+        self.root = Path(self.tmp.name).resolve()
         self.evidence = self.root / "evidence with spaces"
         self.facts = build(self.evidence)
         self.out = self.root / "reports"

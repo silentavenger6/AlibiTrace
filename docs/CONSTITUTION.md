@@ -5,7 +5,7 @@
 - **Project:** AlibiTrace: Investigating Local LLM and Agent Forensic Artifacts
 - **Team:** Jun Kai Tan, Keng Hean Lim, Kendrick Tan, Jun Yu Yeo, Zhi Xian Tay
 - **Specification:** [Project Proposal.md](Project%20Proposal.md)
-- **Setup guide:** [SETUP.md](SETUP.md)
+- **Setup guide:** [README.md](../README.md)
 
 ---
 

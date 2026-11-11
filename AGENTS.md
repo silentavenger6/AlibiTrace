@@ -1,11 +1,9 @@
-# AlibiTrace continuity
+# AlibiTrace project notes
 
-Before changing this project, read [HANDOVER.md](HANDOVER.md). It records verified
-implementation, pending work, local evidence locations and known integration traps.
-Inspect current Git state and source before relying on its dated snapshot.
+## Sample evidence is intentionally tracked
 
-The reusable continuation skill is [alibitrace-handover](skills/alibitrace-handover/SKILL.md).
-Use it when resuming implementation, validation or analysis-viewer work in this repo.
-The handover's backlog is context, not authorization to execute every item.
-Update HANDOVER.md after material implementation or validation changes. Keep
-private evidence, credentials and generated case reports out of tracked files.
+`VeryEvilActivity.zip` (real Hermes and Ollama runs collected with KAPE), the UAC
+`.tar.gz` and `parser/case1/` are committed on purpose, so the team can test the
+web UI and parser without collecting new evidence. Do not flag, remove or
+git-ignore them as an accidental evidence leak. Keep genuinely private evidence,
+credentials and case reports for real investigations out of tracked files.

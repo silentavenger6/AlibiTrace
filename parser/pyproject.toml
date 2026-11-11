@@ -7,6 +7,7 @@ name = "alibitrace"
 version = "0.2.0"
 description = "LLM-aware parsing, deleted-data recovery and agent attribution for local LLM and agent artifacts (Linux UAC and Windows KAPE collections)"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
 

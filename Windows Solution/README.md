@@ -64,8 +64,7 @@ python -m pip install -r 'Windows Solution/requirements-build.txt'
 For environments whose default temporary directory is inaccessible, set both
 `TEMP` and `TMP` to an existing writable directory outside the evidence/output.
 Deploy `dist/AlibiTrace.exe` into `KAPE/Modules/bin/AlibiTrace/`, and copy target
-and module definitions into the VM's corresponding KAPE directories. See
-`docs/kape_validation.md` for the held validation steps.
+and module definitions into the VM's corresponding KAPE directories.
 
 For an existing collection containing `C/Users/...`, disable Target processing
 in gkape and set Module source to that collection root. Select

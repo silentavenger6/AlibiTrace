@@ -449,3 +449,6 @@ details.thinking[open] .think-preview { visibility: hidden; }
   .conv-tools { position: static; }
   .conv-tools .input { width: 100%; }
 }
+
+.note { margin: 10px 0 0; padding: 10px 12px; font-size: 13px; line-height: 1.5; color: var(--muted); background: var(--warn-bg); border: 1px solid var(--border); border-radius: 6px; }
+.note strong { color: var(--text); }

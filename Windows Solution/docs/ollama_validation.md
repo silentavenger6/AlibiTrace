@@ -1,7 +1,5 @@
 # Ollama use and validation
 
-Completed synthetic and executable checks are recorded in `ollama_validation_results.md`.
-
 The offline implementation is ready for synthetic testing and VM evaluation.
 The installed-release, desktop-activity and KAPE runtime gates are **pending**.
 Hermes VM validation remains on hold. No Ollama application has been installed

@@ -1,0 +1,293 @@
+"use strict";
+/* AlibiTrace UI / Conversations tab. Loaded as a classic script; shares globals with the other files (see index.html for order). */
+
+// ---------------------------------------------------------------- conversations
+function renderConversations(body, sid) {
+  const idx = state.cur.idx;
+  if (!idx.sessionList.length) {
+    body.append(h("div", { class: "card empty" }, "No agent sessions were found in this collection."));
+    return;
+  }
+  const sess = idx.sessions.get(sid) || idx.sessionList[0];
+  const list = h("nav", { class: "card session-list", "aria-label": "Sessions" }, idx.sessionList.map(s =>
+    h("button", {
+      class: "session-item", type: "button", "aria-current": String(s === sess),
+      onclick: () => { location.hash = caseHash(state.cur.id, "conversations", s.sid); },
+    },
+      h("div", { class: "t" }, sessionTitleEl(s, "span")),
+      h("div", { class: "s" },
+        h("span", null, s.start != null ? fmtTs(new Date(s.start).toISOString()) : "no time"),
+        badge("accent", sessionAgent(s)),
+        badge("outline", channelLabel(s.rec?.channel || s.items[0]?.channel)),
+        h("span", null, `${fmtN(s.msgs)} msgs · ${fmtN(s.calls)} actions`),
+        s.notIntact ? h("span", { class: "badge rec" }, "recovered") : null))));
+  const main = h("div");
+  body.append(h("div", { class: "conv" }, list, main));
+  renderTranscript(main, sess);
+}
+
+function renderTranscript(main, s) {
+  const o = state.conv;
+  const target = state.pendingScroll && state.cur.idx.byId.get(state.pendingScroll);
+  if (target && !["message", "tool_call", "tool_result", "file_operation"].includes(target.artifact_type)) o.logs = true;
+  if (target) o.q = "";
+  const toolbar = h("div", { class: "card conv-tools" });
+  const search = h("input", { class: "input", type: "search", placeholder: "Find in this session", value: o.q, "aria-label": "Find in this session" });
+  const opt = (k, label) => {
+    const cb = h("input", { type: "checkbox", checked: o[k] || null });
+    cb.addEventListener("change", () => { o[k] = cb.checked; draw(); });
+    return h("label", { class: "check" }, cb, label);
+  };
+  toolbar.append(search, opt("thinking", "Expand thinking"), opt("outputs", "Expand outputs"), opt("logs", "Show log and system events"),
+    h("span", { class: "spacer" }), h("span", { class: "faint" }, `Times in ${tzLabel()}`));
+  const content = h("div");
+  main.append(sessionCard(s), toolbar, content);
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { o.q = search.value; draw(); }, 200); });
+
+  function draw() {
+    const target = state.pendingScroll;
+    content.replaceChildren(transcript(s));
+    if (target) {
+      state.pendingScroll = null;
+      requestAnimationFrame(() => {
+        const el = document.getElementById("rec-" + target);
+        if (!el) return;
+        el.closest("details")?.setAttribute("open", "");
+        const item = el.classList.contains("item") ? el : el.closest(".item") || el;
+        item.scrollIntoView({ block: "center" });
+        item.classList.add("flash");
+      });
+    }
+  }
+  draw();
+}
+
+// Explains an absent session row: what is missing, why that can happen, and what was kept.
+function missingSessionNote(s) {
+  const recovered = s.items.filter(i => i.provenance !== "intact").length;
+  const intact = s.items.length - recovered;
+  return h("div", { class: "note" },
+    h("strong", null, "Why is the session record missing? "),
+    "No row for this session was found in the sessions table, including its write-ahead log and freed pages. ",
+    "Typical causes: the row was deleted and its bytes were overwritten, or only message and tool rows survived. ",
+    "The conversation below was rebuilt from the message records that were found",
+    ` (${fmtN(intact)} intact, ${fmtN(recovered)} recovered; ${fmtN(s.msgs)} messages, ${fmtN(s.calls)} actions). `,
+    "Not available for this session: stored title, start and end times, model, token totals, working directory and system prompt. ",
+    "Times shown on messages are the messages' own, where recorded.");
+}
+
+function sessionCard(s) {
+  const r = s.rec;
+  const x = r?.extra || {};
+  const idx = state.cur.idx;
+  const card = h("div", { class: "card session-card" });
+  card.append(h("div", { class: "row" },
+    sessionTitleEl(s, "h2"),
+    r ? provBadge(r) : h("span", { class: "badge rec" }, "No session row: rebuilt from messages and logs"),
+    h("span", { class: "spacer" }), r ? inspectBtn(r) : null));
+  const kv = [];
+  const pair = (k, v) => { if (v != null && v !== "") kv.push(h("dt", null, k), h("dd", null, v)); };
+  pair("Agent", sessionAgent(s));
+  pair("Session ID", h("span", { class: "mono" }, s.sid));
+  pair("Channel", [channelLabel(r?.channel || s.items[0]?.channel), x.display_name ? ` · ${x.display_name}` : "", x.user_id ? ` (user ${x.user_id})` : ""].join(""));
+  pair("Started", r?.timestamp_utc ? fmtTs(r.timestamp_utc) : s.first != null ? fmtTs(new Date(s.first).toISOString()) : null);
+  pair("Ended", x.ended_utc ? `${fmtTs(x.ended_utc)}${x.end_reason ? ` (${x.end_reason})` : ""}` : x.end_reason || null);
+  pair("Model", r?.model || s.items.find(i => i.model)?.model);
+  pair("Model server", x.billing_base_url ? h("span", { class: "mono" }, x.billing_base_url) : null);
+  const firstPrompt = s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content);
+  pair("First prompt", firstPrompt ? h("button", { class: "linkish", type: "button", onclick: () => showInConversation(firstPrompt) }, clip(oneLine(firstPrompt.content), 200)) : null);
+  pair("Activity", `${fmtN(s.prompts)} prompts, ${fmtN(s.msgs)} messages, ${fmtN(s.calls)} actions${x.api_call_count != null ? `, ${fmtN(x.api_call_count)} model calls` : ""}`);
+  if (x.input_tokens != null) pair("Tokens", `${fmtN(x.input_tokens)} in, ${fmtN(x.output_tokens)} out`);
+  pair("Working directory", x.cwd ? h("span", { class: "mono" }, x.cwd) : null);
+  pair("Profile", x.profile_name);
+  card.append(h("dl", { class: "kv" }, kv));
+  if (!r) card.append(missingSessionNote(s));
+  const sp = x.system_prompt_hash ? idx.prompts.get(x.system_prompt_hash) : null;
+  if (sp) {
+    card.append(h("div", { class: "sysprompt" }, fold(
+      [h("span", null, "System prompt"), h("span", { class: "faint" }, `${fmtN(sp.content?.length)} chars · the standing instructions the agent ran under in this session`)],
+      [longText(sp.content, "out", 20000), h("div", { class: "row more" }, inspectBtn(sp))])));
+  } else if (x.system_prompt_hash) {
+    card.append(h("p", { class: "help" }, `System prompt ${x.system_prompt_hash.slice(0, 12)}… is referenced but was not found in the collection.`));
+  }
+  return card;
+}
+
+function matches(r, q) {
+  if (!q) return true;
+  q = q.toLowerCase();
+  return [r.content, r.tool_name, r.tool_args, r.tool_result, r.extra?.reasoning]
+    .some(v => v && String(v).toLowerCase().includes(q));
+}
+
+function transcript(s) {
+  const o = state.conv, idx = state.cur.idx;
+  const frag = h("div");
+  const paired = new Set();
+  for (const r of s.items) {
+    if (r.artifact_type === "tool_call" && r.tool_call_id) {
+      const res = idx.results.get(key(r.session_id, r.tool_call_id));
+      if (res) paired.add(res.record_id);
+    }
+  }
+  let turn = null, n = 0, shown = 0;
+  const startTurn = (r, label) => {
+    n++;
+    turn = h("section", { class: "turn" });
+    const agent = r && (r.extra?.synthetic || (r.channel || "").startsWith("fork:"));
+    turn.append(h("div", { class: "turn-head" },
+      h("span", null, label || (agent ? `Turn ${n} · started by the agent` : `Turn ${n}`)),
+      r?.timestamp_utc ? h("span", null, fmtTs(r.timestamp_utc)) : null));
+    frag.append(turn);
+  };
+  for (const r of s.items) {
+    const t = r.artifact_type;
+    if (t === "message" && r.role === "user") startTurn(r);
+    if (paired.has(r.record_id) || t === "file_operation") continue;
+    const conversational = t === "message" || t === "tool_call" || t === "tool_result";
+    if (!conversational && !o.logs) continue;
+    if (t === "message" && !r.content && !r.extra?.reasoning && !o.logs) continue;
+    if (o.q && !matches(r, o.q) && !(t === "tool_call" && matches(idx.results.get(key(r.session_id, r.tool_call_id)) || {}, o.q))) continue;
+    if (!turn) startTurn(null, "Before the first prompt");
+    turn.append(t === "message" ? messageItem(r) : t === "tool_call" ? callItem(r) : t === "tool_result" ? orphanResult(r) : eventItem(r));
+    shown++;
+  }
+  frag.querySelectorAll(".turn").forEach(sec => { if (sec.children.length === 1) sec.remove(); });
+  if (!shown) frag.append(h("div", { class: "card empty" }, o.q ? `Nothing in this session matches “${o.q}”.` : "No messages were recovered for this session."));
+  return frag;
+}
+
+function thinkingBlock(text) {
+  const first = oneLine(text).slice(0, 220);
+  return h("details", { class: "fold thinking", open: state.conv.thinking },
+    h("summary", null, h("span", null, "Thinking"), h("span", { class: "think-preview" }, first), h("span", { class: "faint" }, `${fmtN(text.length)} chars`)),
+    h("div", { class: "fold-body" }, text));
+}
+
+function messageItem(r) {
+  const role = r.role || "unknown";
+  const who = { user: "User", assistant: "Assistant", system: "System", session_meta: "Session marker" }[role] || role;
+  const el = h("article", { class: `item msg role-${role}${r.provenance !== "intact" ? " not-intact" : ""}`, id: "rec-" + r.record_id });
+  el.append(h("div", { class: "item-head" },
+    h("span", { class: "who" }, who),
+    h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
+    r.extra?.synthetic ? h("span", { class: "badge warn", title: r.extra.synthetic }, "Injected by Hermes, not typed") : null,
+    (r.channel || "").startsWith("fork:") ? h("span", { class: "badge outline" }, r.channel.slice(5)) : null,
+    provBadge(r),
+    r.content_truncated ? h("span", { class: "badge", title: r.notes || "Only part of the text survives" }, "Truncated") : null,
+    h("span", { class: "actions" }, inspectBtn(r))));
+  if (r.extra?.reasoning) el.append(thinkingBlock(r.extra.reasoning));
+  if (r.content) {
+    if (role === "assistant") {
+      const rendered = markdown(r.content);
+      const raw = h("div", { class: "text", hidden: true }, r.content);
+      const toggle = h("button", { class: "btn tiny ghost", type: "button" }, "Raw text");
+      toggle.addEventListener("click", () => {
+        raw.hidden = !raw.hidden; rendered.hidden = !raw.hidden;
+        toggle.textContent = raw.hidden ? "Raw text" : "Formatted";
+      });
+      el.querySelector(".actions").prepend(toggle);
+      el.append(rendered, raw);
+    } else {
+      el.append(h("div", { class: "text" }, r.content));
+    }
+  } else if (!r.extra?.reasoning) {
+    el.append(h("div", { class: "faint" }, "(no text)"));
+  }
+  return el;
+}
+
+function argsView(r) {
+  const p = argPrimary(r.tool_name, r.tool_args);
+  const out = [];
+  if (!p.a) {
+    if (p.text) out.push(longText(p.text, "code"));
+    return out;
+  }
+  if (p.key) {
+    out.push(h("div", { class: "arg-label" }, p.key));
+    out.push(longText(p.text, p.key === "command" ? "code cmd" : "code", 8000));
+  }
+  const rest = Object.entries(p.a).filter(([k]) => k !== p.key);
+  if (rest.length) {
+    out.push(h("dl", { class: "arg-list" }, rest.flatMap(([k, v]) => [
+      h("dt", null, k), h("dd", null, clip(typeof v === "string" ? v : JSON.stringify(v), 600))])));
+  }
+  return out;
+}
+
+function resultView(text) {
+  const j = parseJSON(text);
+  if (j && typeof j === "object" && !Array.isArray(j)) {
+    const k = ["output", "stdout", "content", "result", "text", "error"].find(x => typeof j[x] === "string" && j[x]);
+    if (k) {
+      const meta = Object.entries(j).filter(([x, v]) => x !== k && v != null && typeof v !== "object");
+      return [
+        meta.length ? h("dl", { class: "arg-list" }, meta.flatMap(([x, v]) => [h("dt", null, x), h("dd", null, clip(String(v), 300))])) : null,
+        longText(j[k]),
+      ];
+    }
+    return [longText(JSON.stringify(j, null, 2))];
+  }
+  return [longText(text)];
+}
+
+function callItem(r) {
+  const idx = state.cur.idx;
+  const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
+  const ops = r.tool_call_id ? idx.fileOps.get(key(r.session_id, r.tool_call_id)) || [] : [];
+  const status = res?.tool_status || r.tool_status;
+  const el = h("article", { class: `item call${r.provenance !== "intact" ? " not-intact" : ""}`, id: "rec-" + r.record_id });
+  el.append(h("div", { class: "item-head" },
+    h("span", { class: "who" }, "Action"),
+    h("span", { class: "badge tool" }, r.tool_name || "unknown tool"),
+    h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
+    attrBadge(r), extBadge(r), provBadge(r),
+    r.extra?.duration_s != null ? h("span", { class: "faint" }, fmtDuration(r.extra.duration_s)) : null,
+    h("span", { class: "faint" }, `#${r._n}`),
+    h("span", { class: "actions" }, inspectBtn(r))));
+  el.append(...argsView(r));
+  if (ops.length) {
+    el.append(h("ul", { class: "files" }, ops.map(f => h("li", null, `${f.extra?.operation || "access"} ${f.content}`,
+      f.extra?.file_times?.mtime ? h("span", { class: "faint" }, ` · file modified ${fmtTs(f.extra.file_times.mtime)}`) : null))));
+  }
+  if (r.attribution === "autonomous" && r.proximate_trigger_id) {
+    const trig = idx.byId.get(r.proximate_trigger_id);
+    el.append(h("div", { class: "why" }, "Chosen after reading:", recordLink(r.proximate_trigger_id, trig ? summarize(trig, 100) : null)));
+  }
+  if (res) {
+    el.append(fold([
+      h("span", null, "Output"),
+      status ? h("span", { class: `badge ${status === "error" || status === "failed" ? "danger" : "ok"}` }, status) : null,
+      h("span", { class: "faint" }, `${fmtN((res.tool_result || "").length)} chars · ${fmtTs(res.timestamp_utc, false)}`),
+      provBadge(res),
+    ], [h("div", { id: "rec-" + res.record_id }), ...resultView(res.tool_result), h("div", { class: "row more" }, inspectBtn(res))], { open: state.conv.outputs, cls: "result" }));
+  } else {
+    el.append(h("div", { class: "help" }, r.provenance === "log_only"
+      ? "Known only from the agent log: the arguments and output were not stored."
+      : "No stored output for this call."));
+  }
+  return el;
+}
+
+function orphanResult(r) {
+  const el = h("article", { class: "item orphan-result", id: "rec-" + r.record_id });
+  el.append(h("div", { class: "item-head" },
+    h("span", { class: "who" }, "Tool output"), h("span", { class: "badge tool" }, r.tool_name || "?"),
+    h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)), provBadge(r),
+    h("span", { class: "faint" }, "the call that produced it was not found"),
+    h("span", { class: "actions" }, inspectBtn(r))));
+  el.append(...resultView(r.tool_result));
+  return el;
+}
+
+function eventItem(r) {
+  return h("div", { class: "item event", id: "rec-" + r.record_id },
+    h("div", { class: "item-head" },
+      h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
+      h("span", { class: `type-label type-${r.artifact_type}` }, TYPE_LABEL[r.artifact_type] || r.artifact_type),
+      provBadge(r),
+      h("span", { class: "txt" }, clip(oneLine(r.content), 300)),
+      h("span", { class: "actions" }, inspectBtn(r))));
+}
