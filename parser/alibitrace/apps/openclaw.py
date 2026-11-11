@@ -39,6 +39,16 @@ def timestamp(value):
     return iso_from_aware_string(value) if isinstance(value, str) else None
 
 
+def label(ctx, *sources):
+    """Human session title; the full native row stays in extra.native_session."""
+    for source in sources:
+        if isinstance(source, dict):
+            for name in ("label", "display_name", "displayName", "title"):
+                if isinstance(source.get(name), str) and source[name].strip():
+                    return text(ctx, source[name].strip())[0]
+    return None
+
+
 def discover(ctx):
     if hasattr(ctx, "_openclaw_discovery"):
         return ctx._openclaw_discovery
@@ -151,8 +161,8 @@ class Parser:
                     raise ValueError("event must be an object")
                 if event.get("type") == "session":
                     session = event.get("id") if identity(event.get("id")) else None
-                    value, cut = text(self.ctx, clean(self.ctx, event))
-                    self.emit("session", session, content=value, content_truncated=cut,
+                    self.emit("session", session, content=label(self.ctx, event),
+                              extra={"native_session": event},
                               source_offset=offset, sequence=seq,
                               timestamp_utc=timestamp(event.get("timestamp")), timestamp_origin="native session header")
                 else:
@@ -211,11 +221,13 @@ class Parser:
                     self.ctx.warn(f"{self.path}: malformed session node metadata omitted")
                 nodes[row["session_key"]] = row
             for row in self.rows(conn, "session_windows", {"session_id", "session_key"}):
-                value, cut = text(self.ctx, clean(self.ctx, {"window": row, "node": nodes.get(row["session_key"])}))
-                self.emit("session", row["session_id"], content=value, content_truncated=cut,
+                node = nodes.get(row["session_key"])
+                self.emit("session", row["session_id"],
+                          content=label(self.ctx, row, node, (node or {}).get("entry_json")),
                           timestamp_utc=timestamp(row.get("created_at")), timestamp_origin="session_windows.created_at",
                           sqlite_table="session_windows", sqlite_rowid=row["_rowid"],
-                          extra={"native_session_key": row["session_key"], "committed_wal": self.wal})
+                          extra={"native_session_key": row["session_key"], "committed_wal": self.wal,
+                                 "native_session": {"window": row, "node": node}})
             for row in self.rows(conn, "transcript_events", {"session_id", "seq", "event_json"}):
                 locator = {"committed_wal": self.wal, "fields": {"sqlite_table": "transcript_events", "sqlite_rowid": row["_rowid"]}}
                 try:
