@@ -15,9 +15,14 @@ async function render() {
   closeDrawer();
   const r = route();
   const app = $("#app");
+  // a different page or session starts at the top; re-drawing the same one (polling, filters) keeps the place,
+  // and a link to one record scrolls to that record instead
+  const moved = location.hash !== state.shownHash;
+  state.shownHash = location.hash;
   try {
     if (r.view === "home") await renderHome(app);
     else await renderCase(app, r);
+    if (moved && !state.pendingScroll && r.tab !== "record") window.scrollTo(0, 0);
   } catch (err) {
     app.replaceChildren(h("div", { class: "page" }, h("div", { class: "card status-card" },
       h("h2", null, "Something went wrong"), h("p", { class: "muted" }, String(err.message || err)),
