@@ -120,6 +120,8 @@ const TYPE_LABEL = {
   config_snapshot: "Config snapshot", install: "Install", execution: "Execution", log_event: "Log line",
   deletion_indicator: "Deletion indicator", maintenance: "Maintenance",
 };
+// a model's thinking: Hermes stores it as reasoning, Ollama as thinking
+const thinkingOf = r => r?.extra?.reasoning || r?.extra?.thinking || "";
 const help = (kind, key) => state.info?.help?.[kind]?.[key] || "";
 
 function provBadge(r, always = false) {
@@ -184,4 +186,37 @@ function fmtDuration(sec) {
   if (sec < 90) return `${sec.toFixed(1)} s`;
   const m = Math.floor(sec / 60);
   return m < 90 ? `${m} min ${Math.round(sec % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+// ---------------------------------------------------------------- missing evidence (summary.gaps)
+const GAP_LABEL = {
+  prompts: ["prompt", "prompts"], agent_turns: ["agent-initiated turn", "agent-initiated turns"],
+  actions: ["action", "actions"], tool_outputs: ["tool output", "tool outputs"], messages: ["message", "messages"],
+  session_row: ["session row", "session rows"], message_ids: ["message row", "message rows"],
+};
+const gapLabel = (what, n) => (GAP_LABEL[what] || [what, what])[n === 1 ? 0 : 1];
+function gapsFor(sid) { return (state.cur?.summary?.gaps?.items || []).filter(g => g.session_id === sid); }
+
+// ---------------------------------------------------------------- model identity (summary.models)
+// "registry.ollama.ai/library/qwen3:14b" and "qwen3:14b" are one model; no tag means ":latest"
+function normModel(name) {
+  if (!name || /sha256[-:][0-9a-f]{64}/i.test(name)) return null;
+  let n = String(name).trim().replace(/\\/g, "/");
+  n = n.replace(/^(registry\.ollama\.ai\/library\/|ollama\.com\/library\/|registry\.ollama\.ai\/|ollama\.com\/)/i, "");
+  if (!n.split("/").pop().includes(":")) n += ":latest";
+  return n.toLowerCase();
+}
+function modelInfo(name) {
+  const key = normModel(name);
+  return key ? (state.cur?.summary?.models || []).find(m => m.name === key) || null : null;
+}
+// "EvilAlibi:latest → Qwen3 14B (Q4_K_M), custom model built on qwen3:14b"
+function modelEl(name) {
+  if (!name) return null;
+  const m = modelInfo(name);
+  if (!m?.identified_as) return h("span", { class: "mono" }, name);
+  return h("span", { title: (m.evidence || []).join(" · ") }, h("span", { class: "mono" }, name), " → ",
+    h("strong", null, m.identified_as),
+    m.custom && m.base_model ? h("span", { class: "muted" }, `, custom model built on ${m.base_model}`) : null,
+    m.basis === "time" ? h("span", { class: "badge outline tiny-badge" }, "inferred") : null);
 }

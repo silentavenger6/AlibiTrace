@@ -124,6 +124,42 @@ class UiServerTests(unittest.TestCase):
         status, _, _ = self.request("GET", f"/api/cases/{case['id']}")
         self.assertEqual(status, 404)
 
+    def upload_zip(self, name, members):
+        path = os.path.join(self.tmp.name, name)
+        with zipfile.ZipFile(path, "w") as zf:
+            for member, data in members:
+                zf.writestr(member, data)
+        status, _, body = self.upload(path, name=name)
+        self.assertEqual(status, 201, body)
+        return self.wait(json.loads(body)["id"])
+
+    def test_zip_without_agent_data_explains_why(self):
+        case = self.upload_zip("holiday-photos.zip", [("photos/beach.jpg", b"\xff\xd8 not evidence"), ("notes.txt", b"hi")])
+        self.assertEqual(case["status"], "unsupported")
+        self.assertIn("No agent activity was found in holiday-photos.zip", case["error"])
+        self.assertIn("notes.txt, photos/", case["error"])      # what was actually uploaded
+        self.assertIn("UAC collection", case["error"])           # and what is supported
+
+    def test_empty_zip_says_so(self):
+        case = self.upload_zip("empty.zip", [])
+        self.assertEqual(case["status"], "unsupported")
+        self.assertIn("The zip is empty", case["error"])
+
+    def test_file_that_is_not_a_zip_says_so(self):
+        path = os.path.join(self.tmp.name, "renamed.zip")
+        with open(path, "wb") as fh:
+            fh.write(b"this is a text file with a .zip name")
+        status, _, body = self.upload(path, name="renamed")
+        case = self.wait(json.loads(body)["id"])
+        self.assertEqual(case["status"], "failed")
+        self.assertIn("not a valid zip file", case["error"])
+
+    def test_zipped_uac_archive_is_parsed(self):
+        with open(self.archive, "rb") as fh:
+            case = self.upload_zip("wrapped.zip", [(ARCHIVE_NAME + ".tar.gz", fh.read())])
+        self.assertEqual(case["status"], "ready", case.get("error"))
+        self.assertEqual(case["result"]["host"], "ubuntu-vm")
+
     def test_zip_collection_is_parsed(self):
         status, _, body = self.upload(self.zip, name="zip case")
         self.assertEqual(status, 201, body)

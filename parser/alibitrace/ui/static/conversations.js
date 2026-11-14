@@ -93,7 +93,7 @@ function sessionCard(s) {
   pair("Channel", [channelLabel(r?.channel || s.items[0]?.channel), x.display_name ? ` · ${x.display_name}` : "", x.user_id ? ` (user ${x.user_id})` : ""].join(""));
   pair("Started", r?.timestamp_utc ? fmtTs(r.timestamp_utc) : s.first != null ? fmtTs(new Date(s.first).toISOString()) : null);
   pair("Ended", x.ended_utc ? `${fmtTs(x.ended_utc)}${x.end_reason ? ` (${x.end_reason})` : ""}` : x.end_reason || null);
-  pair("Model", r?.model || s.items.find(i => i.model)?.model);
+  pair("Model", modelEl(r?.model || s.items.find(i => i.model)?.model));
   pair("Model server", x.billing_base_url ? h("span", { class: "mono" }, x.billing_base_url) : null);
   const firstPrompt = s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content);
   pair("First prompt", firstPrompt ? h("button", { class: "linkish", type: "button", onclick: () => showInConversation(firstPrompt) }, clip(oneLine(firstPrompt.content), 200)) : null);
@@ -102,6 +102,12 @@ function sessionCard(s) {
   pair("Working directory", x.cwd ? h("span", { class: "mono" }, x.cwd) : null);
   pair("Profile", x.profile_name);
   card.append(h("dl", { class: "kv" }, kv));
+  const gaps = gapsFor(s.sid);
+  if (gaps.length) {
+    card.append(h("div", { class: "gap-note" }, h("strong", null, "Missing from this session: "),
+      gaps.map(g => `${fmtN(g.missing)} ${gapLabel(g.what, g.missing)}`).join(", "),
+      h("ul", null, gaps.map(g => h("li", null, g.explanation)))));
+  }
   if (!r) card.append(missingSessionNote(s));
   const sp = x.system_prompt_hash ? idx.prompts.get(x.system_prompt_hash) : null;
   if (sp) {
@@ -117,7 +123,7 @@ function sessionCard(s) {
 function matches(r, q) {
   if (!q) return true;
   q = q.toLowerCase();
-  return [r.content, r.tool_name, r.tool_args, r.tool_result, r.extra?.reasoning]
+  return [r.content, r.tool_name, r.tool_args, r.tool_result, thinkingOf(r)]
     .some(v => v && String(v).toLowerCase().includes(q));
 }
 
@@ -147,7 +153,7 @@ function transcript(s) {
     if (paired.has(r.record_id) || t === "file_operation") continue;
     const conversational = t === "message" || t === "tool_call" || t === "tool_result";
     if (!conversational && !o.logs) continue;
-    if (t === "message" && !r.content && !r.extra?.reasoning && !o.logs) continue;
+    if (t === "message" && !r.content && !thinkingOf(r) && !o.logs) continue;
     if (o.q && !matches(r, o.q) && !(t === "tool_call" && matches(idx.results.get(key(r.session_id, r.tool_call_id)) || {}, o.q))) continue;
     if (!turn) startTurn(null, "Before the first prompt");
     turn.append(t === "message" ? messageItem(r) : t === "tool_call" ? callItem(r) : t === "tool_result" ? orphanResult(r) : eventItem(r));
@@ -175,9 +181,14 @@ function messageItem(r) {
     r.extra?.synthetic ? h("span", { class: "badge warn", title: r.extra.synthetic }, "Injected by Hermes, not typed") : null,
     (r.channel || "").startsWith("fork:") ? h("span", { class: "badge outline" }, r.channel.slice(5)) : null,
     provBadge(r),
+    r._versions?.length ? (growsOverVersions(r)
+      ? h("span", { class: "badge outline", title: "Saved repeatedly while being written; earlier copies are in the replay below" }, `final of ${fmtN(r._versions.length + 1)} saved versions`)
+      : h("span", { class: "badge outline", title: r._versions.map(v => (PROV[v.provenance] || [v.provenance])[0] + (v.sqlite_rowid != null ? ` (row ${v.sqlite_rowid})` : "")).join(", ") },
+        `also found as ${fmtN(r._versions.length)} ${r._versions.every(v => v.provenance !== "intact") ? "deleted " : ""}cop${r._versions.length === 1 ? "y" : "ies"}`)) : null,
     r.content_truncated ? h("span", { class: "badge", title: r.notes || "Only part of the text survives" }, "Truncated") : null,
     h("span", { class: "actions" }, inspectBtn(r))));
-  if (r.extra?.reasoning) el.append(thinkingBlock(r.extra.reasoning));
+  if (thinkingOf(r)) el.append(thinkingBlock(thinkingOf(r)));
+  if (r._versions?.length && growsOverVersions(r)) el.append(replayBlock(r));
   if (r.content) {
     if (role === "assistant") {
       const rendered = markdown(r.content);
@@ -192,7 +203,7 @@ function messageItem(r) {
     } else {
       el.append(h("div", { class: "text" }, r.content));
     }
-  } else if (!r.extra?.reasoning) {
+  } else if (!thinkingOf(r)) {
     el.append(h("div", { class: "faint" }, "(no text)"));
   }
   return el;
@@ -290,4 +301,58 @@ function eventItem(r) {
       provBadge(r),
       h("span", { class: "txt" }, clip(oneLine(r.content), 300)),
       h("span", { class: "actions" }, inspectBtn(r))));
+}
+
+// A reply recovered as many saved copies while the model was still writing: the final text is shown above;
+// this folds out a replay of the copies, step by step, with each step's new words highlighted.
+function replayBlock(r) {
+  const steps = [...r._versions, r];
+  const view = h("div", { class: "replay-view" });
+  const slider = h("input", { type: "range", class: "replay-slider", min: 0, max: steps.length - 1, value: 0, "aria-label": "Saved version" });
+  const label = h("span", { class: "faint replay-label" });
+  const play = h("button", { class: "btn tiny", type: "button" }, "▶ Play");
+  let timer = null, built = false;
+  const piece = (now, before, cls) => {
+    const kept = before && now.startsWith(before) ? before : "";
+    return h("div", { class: `replay-text ${cls}` }, kept, h("mark", { class: "replay-new" }, now.slice(kept.length)));
+  };
+  const show = i => {
+    const cur = steps[i], prev = steps[i - 1];
+    const parts = [];
+    if (thinkingOf(cur)) parts.push(h("div", { class: "arg-label" }, "Thinking"), piece(thinkingOf(cur), prev ? thinkingOf(prev) : "", "think"));
+    if (cur.content) parts.push(h("div", { class: "arg-label" }, "Reply"), piece(cur.content, prev?.content || "", ""));
+    view.replaceChildren(...(parts.length ? parts : [h("div", { class: "faint" }, "(nothing written yet at this point)")]));
+    label.textContent = `Version ${i + 1} of ${steps.length}`
+      + (cur.wal_frame != null ? ` · WAL frame ${cur.wal_frame}` : "")
+      + ` · ${(PROV[cur.provenance] || [cur.provenance])[0]}` + (i === steps.length - 1 ? " · final" : "");
+  };
+  const stop = () => { clearInterval(timer); timer = null; play.textContent = "▶ Play"; };
+  play.addEventListener("click", () => {
+    if (timer) return stop();
+    if (Number(slider.value) >= steps.length - 1) slider.value = 0;
+    play.textContent = "❚❚ Pause";
+    const delay = Math.max(30, Math.min(250, 6000 / steps.length));   // a long replay still finishes in a few seconds
+    timer = setInterval(() => {
+      if (!slider.isConnected) return stop();
+      const next = Number(slider.value) + 1;
+      if (next >= steps.length) return stop();
+      slider.value = next;
+      show(next);
+      view.scrollTop = view.scrollHeight;   // keep the words being written in sight
+    }, delay);
+  });
+  slider.addEventListener("input", () => { stop(); show(Number(slider.value)); });
+  const body = h("div", { class: "fold-body replay" },
+    h("p", { class: "help" }, "The database saved this message repeatedly while the model was still writing it, and each saved copy was recovered. ",
+      "The final text is shown above; play or drag to see it being written. New words at each step are highlighted."),
+    h("div", { class: "row replay-controls" }, play, slider, label), view);
+  const details = h("details", { class: "fold replay-fold" },
+    h("summary", null, h("span", null, "How this was written"),
+      h("span", { class: "faint" }, `${fmtN(steps.length)} saved versions`)),
+    body);
+  details.addEventListener("toggle", () => {
+    if (details.open && !built) { built = true; show(0); }
+    if (!details.open) stop();
+  });
+  return details;
 }

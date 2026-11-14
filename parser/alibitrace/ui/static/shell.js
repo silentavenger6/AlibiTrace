@@ -25,6 +25,8 @@ async function render() {
   }
 }
 
+const firstLine = s => String(s || "").split(/\r?\n/).find(l => l.trim()) || "";
+
 // ---------------------------------------------------------------- home: upload + cases
 function statusBadge(c) {
   switch (c.status) {
@@ -32,6 +34,7 @@ function statusBadge(c) {
     case "parsing": return h("span", { class: "badge accent" }, h("span", { class: "spinner" }), "Parsing");
     case "queued": return h("span", { class: "badge accent" }, "Queued");
     case "failed": return h("span", { class: "badge danger" }, "Failed");
+    case "unsupported": return h("span", { class: "badge warn", title: "Parsed, but no supported agent data was found" }, "No agent data");
     case "interrupted": return h("span", { class: "badge warn" }, "Interrupted");
     default: return h("span", { class: "badge" }, c.status);
   }
@@ -79,7 +82,7 @@ function casesTable() {
     return h("tr", { class: "click", onclick: open },
       h("td", null, h("div", { style: null }, h("strong", null, c.name)), h("div", { class: "faint mono" }, c.file)),
       h("td", null, statusBadge(c), c.status === "parsing" && c.progress ? h("div", { class: "faint", title: c.progress }, clip(c.progress, 70)) : null,
-        c.status === "failed" ? h("div", { class: "faint" }, clip(c.error, 90)) : null),
+        c.status === "failed" || c.status === "unsupported" ? h("div", { class: "faint", title: c.error }, clip(firstLine(c.error), 90)) : null),
       h("td", null, res.host || h("span", { class: "faint" }, "–")),
       h("td", { class: "nowrap" }, res.sessions != null ? fmtN(res.sessions) : "–"),
       h("td", { class: "nowrap" }, res.tool_calls != null ? fmtN(res.tool_calls) : "–"),
@@ -235,6 +238,7 @@ async function renderCase(app, r) {
   let linked = null;
   if (r.tab === "record") {
     linked = idx.byId.get(r.sub);
+    if (linked?._finalId) linked = idx.byId.get(linked._finalId);   // an earlier saved copy: open its final message
     if (linked && idx.sessions.has(linked.session_id) && idx.sessionList.includes(idx.sessions.get(linked.session_id))) {
       state.pendingScroll = linked.record_id;
       r = { ...r, tab: "conversations", sub: linked.session_id };
@@ -264,9 +268,14 @@ function caseStatus(cur) {
       h("p", { class: "muted" }, "Extracting the archive, reading databases and logs, recovering deleted rows, carving swap and attributing actions. Large collections can take a few minutes."),
       c.progress ? h("div", { class: "progress-line" }, c.progress) : null);
   } else {
+    const lead = {
+      failed: "The parser could not finish this upload:",
+      unsupported: "This upload was parsed, but there is nothing to show:",
+    }[c.status] || "Parsing was interrupted.";
     card.append(h("p", null, statusBadge(c)),
-      h("p", { class: "muted" }, c.status === "failed" ? "The parser could not finish this collection:" : "Parsing was interrupted."),
-      c.error ? h("div", { class: "error-box" }, c.error) : null,
+      h("p", { class: "muted" }, lead),
+      c.error ? h("div", { class: c.status === "unsupported" ? "error-box notice" : "error-box" }, c.error) : null,
+      c.status === "unsupported" ? h("p", { class: "muted" }, "Upload a supported collection as a new case, or delete this one.") : null,
       reparseForm(cur));
   }
   return card;

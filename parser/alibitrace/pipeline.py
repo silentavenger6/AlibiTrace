@@ -137,6 +137,10 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         assign_ids(records)
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
+        from .gaps import find_gaps
+        gaps = find_gaps(records)
+        from .models import identify_models
+        models = identify_models(records)
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))
 
@@ -175,6 +179,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             "redactions": ctx.redactor.counts,
             "secrets_redacted": not show_secrets,
             "integrity": source.integrity,
+            "gaps": gaps,
+            "models": models,
             **ctx.summary,
             "warnings": ctx.warnings,
         }

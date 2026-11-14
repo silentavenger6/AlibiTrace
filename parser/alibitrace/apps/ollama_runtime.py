@@ -153,12 +153,12 @@ class Models:
         eligible = media in METADATA_TYPES
         # Large weight blobs are never read or hashed implicitly.
         if not eligible:
-            return {"digest_reported": digest, "media_type": media, "content_verified": False,
-                    "collection_status": "weight_or_unknown_media_type_excluded"}
+            return {"digest_reported": digest, "media_type": media, "size": reference.get("size"),
+                    "content_verified": False, "collection_status": "weight_or_unknown_media_type_excluded"}
         if not self.ctx.source.isfile(path):
             self.requests.append({"original_path": path, "digest": digest.lower(), "referenced_by": parent,
                                   "media_type": media, "reason": "referenced metadata not acquired"})
-            return {"digest_reported": digest, "content_verified": False, "collection_status": "missing_metadata"}
+            return {"digest_reported": digest, "media_type": media, "content_verified": False, "collection_status": "missing_metadata"}
         try:
             self.dependencies += 1
             if self.dependencies > 2048:
@@ -170,7 +170,7 @@ class Models:
                 emit(self.ctx, self.records, "config", path,
                      extra={"kind": "metadata_blob", "digest_reported": digest,
                             "sha256_verified": False, "referenced_by": parent})
-                return {"digest_reported": digest, "content_verified": False, "collection_status": "digest_mismatch"}
+                return {"digest_reported": digest, "media_type": media, "content_verified": False, "collection_status": "digest_mismatch"}
             if media in MANIFEST_TYPES:
                 self.manifest(path, depth + 1, data)
             elif path not in self.seen:
@@ -185,10 +185,10 @@ class Models:
                 emit(self.ctx, self.records, "config", path, content=content, content_truncated=cut,
                      extra={"kind": "metadata_blob", "media_type": media, "digest_reported": digest,
                             "sha256_verified": True, "referenced_by": parent})
-            return {"digest_reported": digest, "content_verified": True, "collection_status": "verified_metadata"}
+            return {"digest_reported": digest, "media_type": media, "content_verified": True, "collection_status": "verified_metadata"}
         except (OSError, ValueError, RecursionError) as exc:
             self.ctx.warn(f"{path}: metadata not parsed ({exc})")
-            return {"digest_reported": digest, "content_verified": False, "collection_status": "unsupported_or_limited"}
+            return {"digest_reported": digest, "media_type": media, "content_verified": False, "collection_status": "unsupported_or_limited"}
 
     def manifest(self, path, depth=0, data=None, named_path=None, link_metadata=None):
         identity = named_path or path

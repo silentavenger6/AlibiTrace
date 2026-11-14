@@ -8,11 +8,13 @@ function renderOverview(body) {
   const msgs = cur.records.filter(r => r.artifact_type === "message");
   const prompts = msgs.filter(r => r.role === "user" && !r.extra?.synthetic).length;
   const replies = msgs.filter(r => r.role === "assistant" && r.content).length;
-  const thoughts = msgs.filter(r => r.extra?.reasoning).length;
+  const thoughts = msgs.filter(r => thinkingOf(r)).length;
   const auto = idx.actions.filter(r => r.attribution === "autonomous").length;
   const notIntact = cur.records.filter(r => r.provenance !== "intact").length;
   const deleted = cur.records.filter(r => r.provenance.startsWith("recovered") || r.provenance.startsWith("carved")).length;
   const warnings = sm.warnings || [];
+  const gaps = sm.gaps || { items: [], totals: {} };
+  const missingTotal = Object.values(gaps.totals || {}).reduce((a, b) => a + b, 0);
   const tile = (num, label, sub, cls = "") => h("div", { class: `card tile ${cls}` }, h("div", { class: "num" }, fmtN(num)), h("div", { class: "label" }, label), sub ? h("div", { class: "sub" }, sub) : null);
 
   body.append(h("div", { class: "tiles" },
@@ -22,7 +24,10 @@ function renderOverview(body) {
     tile(idx.actions.length, "Actions", "tool calls the agent made"),
     tile(auto, "Autonomous actions", "chosen by the agent itself", auto ? "warn" : ""),
     tile(deleted, "Deleted, recovered", `${fmtN(notIntact)} records not intact`, deleted ? "alert" : ""),
+    tile(missingTotal, "Missing", "known to exist, not retrieved", missingTotal ? "alert" : ""),
     tile(warnings.length, "Warnings", "from the parser", warnings.length ? "warn" : "")));
+  body.append(modelsCard(sm.models));
+  body.append(missingCard(cur, sm.gaps));
 
   // attribution
   const byAttr = {};
@@ -63,7 +68,10 @@ function renderOverview(body) {
     h("td", { class: "nowrap" }, fmtN(s.prompts)),
     h("td", { class: "nowrap" }, fmtN(s.msgs)),
     h("td", { class: "nowrap" }, fmtN(s.calls), s.autonomous ? h("span", { class: "faint" }, ` (${fmtN(s.autonomous)} autonomous)`) : null),
-    h("td", null, s.notIntact ? h("span", { class: "badge rec" }, `${fmtN(s.notIntact)} not intact`) : h("span", { class: "faint" }, "–"))));
+    h("td", null, s.notIntact ? h("span", { class: "badge rec" }, `${fmtN(s.notIntact)} not intact`) : null,
+      gapsFor(s.sid).length ? h("span", { class: "badge danger", title: gapsFor(s.sid).map(g => g.explanation).join(" ") },
+        `${fmtN(gapsFor(s.sid).reduce((a, g) => a + g.missing, 0))} missing`) : null,
+      !s.notIntact && !gapsFor(s.sid).length ? h("span", { class: "faint" }, "–") : null)));
   body.append(h("div", { class: "section" },
     h("div", { class: "section-title" }, h("h2", null, "Sessions"), h("span", { class: "muted" }, `times in ${tzLabel()}`)),
     h("div", { class: "card" }, sessRows.length ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
@@ -115,4 +123,71 @@ function renderOverview(body) {
       labels ? h("span", null, h("span", { class: `badge ${(labels[k] || [])[1] || ""}` }, (labels[k] || [k])[0])) : h("span", { class: "mono" }, k),
       h("span", { class: "muted" }, help(kind, k))])));
   body.append(h("div", { class: "grid-2 section" }, gl("Provenance: how a record was obtained", "provenance", PROV), gl("Attribution: why an action happened", "attribution", ATTR)));
+}
+
+// What the logs and database counters say existed but could not be retrieved, per session.
+function missingCard(cur, gaps) {
+  if (!gaps) {
+    return h("div", { class: "section" }, h("div", { class: "section-title" }, h("h2", null, "What is missing")),
+      h("div", { class: "card card-pad muted" }, "This case was parsed by an older version that did not check for missing data. Use Parse again (under Evidence) to check it."));
+  }
+  const items = gaps.items || [];
+  const head = h("div", { class: "section-title" }, h("h2", null, "What is missing"),
+    h("span", { class: "muted" }, "the logs and database counters show these existed, but they could not be retrieved in full"));
+  if (!items.length) {
+    return h("div", { class: "section" }, head, h("div", { class: "card card-pad muted" },
+      `Nothing missing: in ${fmtN(gaps.sessions_checked || 0)} session(s), everything the logs and counters record was retrieved.`));
+  }
+  const summary = Object.entries(gaps.totals).map(([k, n]) => h("span", { class: "badge danger" }, `${fmtN(n)} ${gapLabel(k, n)}`));
+  // one row per session: what is missing from it, and why we know it existed
+  const groups = new Map();
+  for (const g of items) {
+    const k = g.session_id || "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(g);
+  }
+  const rows = [...groups].map(([sid, gs]) => {
+    const s = sid ? cur.idx.sessions.get(sid) : null;
+    const listed = s && cur.idx.sessionList.includes(s);
+    const go = listed ? () => { location.hash = caseHash(cur.id, "conversations", s.sid); } : null;
+    const name = !sid ? h("strong", null, "Whole database")
+      : listed ? h("span", null, `${s.n}. `, sessionTitleEl(s))
+      : h("strong", null, "Deleted session", h("span", { class: "faint" }, " · known only from its log lines"));
+    return h("tr", { class: go ? "click" : null, onclick: go },
+      h("td", null, name, sid ? h("div", { class: "faint mono" }, clip(sid, 48)) : null),
+      h("td", null, h("div", { class: "gap-badges" }, gs.map(g => h("span", { class: "badge danger" },
+        `${fmtN(g.missing)} of ${fmtN(g.expected)} ${gapLabel(g.what, g.expected)}`)))),
+      h("td", null, h("ul", { class: "gap-details" }, gs.map(g => h("li", null, g.explanation)))));
+  });
+  return h("div", { class: "section" }, head, h("div", { class: "card" },
+    h("div", { class: "card-pad row gap-summary" }, h("strong", null, "Missing in total:"), summary),
+    h("div", { class: "table-wrap" }, h("table", { class: "table gap-table" },
+      h("thead", null, h("tr", null, ["Session", "Missing", "How we know, and what survives"].map(t => h("th", null, t)))),
+      h("tbody", null, rows)))));
+}
+
+// What each model name really is: the weights behind it, from manifests and Ollama's load log.
+function modelsCard(models) {
+  const head = h("div", { class: "section-title" }, h("h2", null, "Models"),
+    h("span", { class: "muted" }, "what each model name actually is, from Ollama's manifests and the metadata it logs when it loads a model"));
+  if (!models) {
+    return h("div", { class: "section" }, head, h("div", { class: "card card-pad muted" },
+      "This case was parsed by an older version that did not identify models. Use Parse again (under Evidence) to check it."));
+  }
+  const used = models.filter(m => m.used_by?.records || m.name);
+  if (!used.length) return h("div", { class: "section" }, head, h("div", { class: "card card-pad muted" }, "No model names were found in this collection."));
+  const rows = used.map(m => h("tr", null,
+    h("td", null, h("strong", { class: "mono" }, m.display_name || "(no name)"),
+      m.custom ? h("div", null, h("span", { class: "badge warn" }, "custom model")) : null),
+    h("td", null, m.identified_as ? h("strong", null, m.identified_as) : h("span", { class: "faint" }, "not identified"),
+      m.parameters ? h("div", { class: "faint" }, `${m.parameters} parameters${m.architecture ? ` · ${m.architecture} architecture` : ""}`) : null,
+      m.basis === "time" ? h("div", null, h("span", { class: "badge outline" }, "inferred from load times")) : null),
+    h("td", null, m.custom && m.base_model ? h("span", { class: "mono" }, m.base_model) : h("span", { class: "faint" }, "–"),
+      m.custom && m.system_prompt ? h("div", { class: "faint" }, "with its own system prompt") : null),
+    h("td", { class: "nowrap" }, `${fmtN(m.used_by?.sessions || 0)} sessions`, h("div", { class: "faint" }, `${fmtN(m.used_by?.records || 0)} records`)),
+    h("td", null, m.evidence?.length ? h("ul", { class: "gap-details" }, m.evidence.map(e => h("li", null, e)))
+      : h("span", { class: "faint" }, "no manifest or load log for this name"))));
+  return h("div", { class: "section" }, head, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table gap-table" },
+    h("thead", null, h("tr", null, ["Name in the evidence", "Actually", "Built on", "Used in", "How we know"].map(t => h("th", null, t)))),
+    h("tbody", null, rows)))));
 }

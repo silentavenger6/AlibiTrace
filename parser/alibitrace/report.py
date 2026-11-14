@@ -136,6 +136,39 @@ def render(summary: dict) -> str:
         out.append(f"- **{by_type['deletion_indicator']}** deletion indicator(s): signs that data existed and was removed.")
     out.append("")
 
+    models = [m for m in summary.get("models") or [] if m.get("used_by", {}).get("records") or m.get("name")]
+    if models:
+        out += ["### Models", "",
+                "Agents name models however they like. What each name actually is, from Ollama's manifests (which "
+                "weights file a name points to) and the model metadata Ollama logs when it loads that file:", "",
+                "| Name in the evidence | Actually | Based on | Used in | How we know |", "|---|---|---|---|---|"]
+        for m in models:
+            used = m.get("used_by") or {}
+            out.append(f"| {_cell(m.get('display_name') or '(no name)')} | {_cell(m.get('identified_as') or 'not identified')} "
+                       f"| {_cell(m.get('base_model') if m.get('custom') else '–')} "
+                       f"| {used.get('sessions', 0)} session(s), {used.get('records', 0)} record(s) "
+                       f"| {_cell('; '.join(m.get('evidence') or []) or 'no manifest or load log for this name')} |")
+        out.append("")
+
+    gaps = summary.get("gaps") or {}
+    out += ["### What is missing", ""]
+    if gaps.get("items"):
+        labels = {"prompts": "prompts", "agent_turns": "agent-initiated turns", "actions": "actions",
+                  "tool_outputs": "tool outputs", "messages": "messages", "session_row": "session rows",
+                  "message_ids": "message rows (database-wide)"}
+        out.append("The logs and database counters show these existed, but they could not be retrieved in full: "
+                   + ", ".join(f"**{n}** {labels.get(k, k)}" for k, n in gaps["totals"].items()) + ".")
+        out += ["", "| Session | What | Evidence says | Retrieved | Missing | What survives of the missing |",
+                "|---|---|---|---|---|---|"]
+        for i in gaps["items"]:
+            survives = (f"{i['partial']} known from a log line only" if i["partial"] else "nothing")
+            out.append(f"| {_cell(i['session_id'] or 'whole database')} | {labels.get(i['what'], i['what'])} "
+                       f"| {i['expected']} ({_cell(i['expected_from'])}) | {i['found']} | **{i['missing']}** | {survives} |")
+        out.append("")
+    else:
+        out += [f"Nothing missing: in {gaps.get('sessions_checked', 0)} session(s), everything the logs and counters "
+                "record was retrieved.", ""]
+
     for h in summary.get("hermes", []):
         wal = h.get("wal") or {}
         rec_text = _recovery_text((h.get("recovery") or {}).get("recovered") or {})

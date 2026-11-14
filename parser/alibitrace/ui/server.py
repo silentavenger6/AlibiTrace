@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 import zipfile
 from datetime import datetime, timezone
@@ -111,6 +112,64 @@ def extract_zip(archive: str, dest: str) -> int:
     return count
 
 
+AGENT_TYPES = ("session", "message", "tool_call", "prompt_history")
+SUPPORTED_TEXT = ("AlibiTrace reads a UAC collection (uac-<host>-<os>-<time>.tar.gz, as UAC wrote it, "
+                  "or that archive zipped), KAPE target output (a zip of the folder with the drive "
+                  "folders such as C/), or a copied Hermes, OpenClaw or Ollama data folder.")
+
+
+def describe_upload(path: str, limit: int = 12) -> str:
+    """The top of an extracted upload, so the user can see what was actually in it."""
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        return ""
+    shown = [n + ("/" if os.path.isdir(os.path.join(path, n)) else "") for n in names[:limit]]
+    more = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return ", ".join(shown) + more
+
+
+def single_archive(path: str) -> Optional[str]:
+    """A zip that only wraps one collection archive (a zipped uac-*.tar.gz): that archive."""
+    found = []
+    for dirpath, _dirs, files in os.walk(path):
+        for name in files:
+            if name.lower().endswith((".tar.gz", ".tgz", ".tar")):
+                found.append(os.path.join(dirpath, name))
+            elif not name.startswith(".") and name.lower() not in ("readme.txt", "readme.md"):
+                return None
+    return found[0] if len(found) == 1 else None
+
+
+def unsupported_message(case: dict, summary: dict, contents: str) -> str:
+    """Why a parse that finished found nothing to show, in terms of what was uploaded."""
+    records = summary.get("records", 0)
+    kind = (summary.get("input") or {}).get("kind")
+    read_as = {"uac": "a UAC collection", "kape": "KAPE target output"}.get(kind, "a plain folder of files, not a UAC or KAPE collection")
+    lines = [f"No agent activity was found in {case['file']}."]
+    if records:
+        lines.append(f"It was read as {read_as} and gave {records:,} records, but no sessions, messages, "
+                     "tool calls or prompts from a supported agent.")
+    else:
+        lines.append(f"It was read as {read_as}, and nothing in it is recognised.")
+    if contents:
+        lines.append(f"The upload contains: {contents}")
+    lines.append(SUPPORTED_TEXT)
+    warnings = summary.get("warnings") or []
+    if warnings:
+        lines.append("Parser warnings:\n" + "\n".join(f"- {w}" for w in warnings[:5]))
+    return "\n\n".join(lines)
+
+
+def failure_message(tail: str, code: int) -> str:
+    """The parser's last line, with a plain explanation for the usual unreadable-archive errors."""
+    low = (tail or "").lower()
+    if any(k in low for k in ("readerror", "not a gzip file", "truncated", "unexpected end of data", "bad checksum")):
+        return ("The archive could not be read: it is damaged, incomplete, or not really a .tar.gz/.tar. "
+                f"Upload the file UAC wrote, unchanged.\n\nParser: {tail}")
+    return tail or f"the parser exited with code {code}"
+
+
 class CaseStore:
     """Case folders on disk plus a single background worker that parses them in order."""
 
@@ -132,11 +191,18 @@ class CaseStore:
         return os.path.join(self.root, cid, *parts)
 
     def get(self, cid: str) -> dict:
-        try:
-            with open(self.path(cid, "case.json"), encoding="utf-8") as fh:
-                return json.load(fh)
-        except (OSError, ValueError) as exc:
-            raise KeyError(cid) from exc
+        path = self.path(cid, "case.json")
+        for attempt in range(5):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    return json.load(fh)
+            except PermissionError as exc:   # Windows: case.json is being replaced by the worker right now
+                if attempt == 4:
+                    raise KeyError(cid) from exc
+                time.sleep(0.05)
+            except (OSError, ValueError) as exc:
+                raise KeyError(cid) from exc
+        raise KeyError(cid)
 
     def list(self) -> list:
         cases = []
@@ -160,7 +226,14 @@ class CaseStore:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(case, fh, indent=2)
-        os.replace(tmp, path)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:      # Windows: a request is reading case.json at this moment
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
 
     def _update(self, cid: str, **changes) -> dict:
         with self._lock:
@@ -256,11 +329,20 @@ class CaseStore:
             extracted = self.path(cid, "evidence", "extracted")
             shutil.rmtree(extracted, ignore_errors=True)
             try:
-                extract_zip(evidence, extracted)
-            except (ValueError, zipfile.BadZipFile, OSError) as exc:
-                self._update(cid, status="failed", error=f"could not extract the zip: {exc}")
+                count = extract_zip(evidence, extracted)
+            except zipfile.BadZipFile:
+                self._update(cid, status="failed", parse_finished_utc=_now(),
+                             error="This is not a valid zip file (it may be damaged or another format renamed "
+                                   ".zip). " + SUPPORTED_TEXT)
                 return
-            input_path = extracted
+            except (ValueError, OSError) as exc:
+                self._update(cid, status="failed", parse_finished_utc=_now(), error=f"could not extract the zip: {exc}")
+                return
+            if not count:
+                self._update(cid, status="unsupported", parse_finished_utc=_now(),
+                             error="The zip is empty: it contains no files. " + SUPPORTED_TEXT)
+                return
+            input_path = single_archive(extracted) or extracted
 
         options = case.get("options") or {}
         cmd = _parser_command(input_path, out)
@@ -275,10 +357,16 @@ class CaseStore:
                                    stdin=subprocess.DEVNULL)
         summary = self.summary(cid) if code == 0 else None
         if summary is None:
-            tail = self.progress(cid) or f"the parser exited with code {code}"
-            self._update(cid, status="failed", error=tail, parse_finished_utc=_now())
+            self._update(cid, status="failed", error=failure_message(self.progress(cid), code), parse_finished_utc=_now())
             return
         hermes = summary.get("hermes") or []
+        by_type = summary["counts"]["by_artifact_type"]
+        if not any(by_type.get(t) for t in AGENT_TYPES):
+            contents = describe_upload(input_path) if os.path.isdir(input_path) else os.path.basename(input_path)
+            self._update(cid, status="unsupported", parse_finished_utc=_now(),
+                         error=unsupported_message(case, summary, contents),
+                         result={"records": summary.get("records", 0), "kind": summary["input"].get("kind")})
+            return
         self._update(cid, status="ready", parse_finished_utc=_now(), result={
             "host": summary["input"].get("host"), "os": summary["input"].get("os"),
             "kind": summary["input"].get("kind"), "records": summary.get("records", 0),

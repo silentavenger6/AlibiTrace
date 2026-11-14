@@ -180,7 +180,7 @@ function summarize(r, n = 200) {
     case "session": return clip(`Session started: ${c || "(untitled)"}`, n);
     case "message": {
       const role = r.role ? r.role.charAt(0).toUpperCase() + r.role.slice(1) : "Message";
-      if (!c && r.extra?.reasoning) return clip(`${role} thinking: ${oneLine(r.extra.reasoning)}`, n);
+      if (!c && thinkingOf(r)) return clip(`${role} thinking: ${oneLine(thinkingOf(r))}`, n);
       return clip(`${role}: ${c}`, n);
     }
     case "tool_call": return clip(`${r.tool_name}: ${actionSummary(r)}`, n);
@@ -205,13 +205,54 @@ function cmpRecords(a, b) {
   if (ra !== rb) return ra - rb;
   return (a.extra?.call_index ?? 0) - (b.extra?.call_index ?? 0);
 }
+// A database row saved again and again while the model was still writing leaves one recovered copy per save
+// (one per WAL frame), each a little longer. Keep the final text and hang the earlier copies off it as _versions,
+// but only when every copy is a beginning of the final one (a reused row id would hold unrelated text).
+// A second pass folds copies of one message kept in different rows: an app that deletes a message and saves
+// it again (same role, same time, same text) leaves the deleted copy beside the stored one.
+function collapseVersions(records) {
+  const hidden = new Set();
+  const size = r => (r.content || "").length + thinkingOf(r).length;
+  const frame = r => r.wal_frame ?? -1;
+  const begins = (part, whole) => whole.startsWith(part.trimEnd());
+  const merge = keyOf => {
+    const groups = new Map();
+    for (const r of records) {
+      if (r.artifact_type !== "message" || hidden.has(r.record_id)) continue;
+      const k = keyOf(r);
+      if (k == null) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const final = g.find(r => r.provenance === "intact")
+        || g.reduce((a, b) => (size(b) > size(a) || (size(b) === size(a) && frame(b) > frame(a)) ? b : a));
+      const copies = g.filter(r => r !== final && begins(r.content || "", final.content || "") && begins(thinkingOf(r), thinkingOf(final)));
+      if (!copies.length) continue;
+      const versions = [...(final._versions || []), ...copies.flatMap(c => [...(c._versions || []), c])];
+      versions.sort((a, b) => size(a) - size(b) || frame(a) - frame(b));
+      final._versions = versions;
+      for (const v of versions) { hidden.add(v.record_id); v._finalId = final.record_id; delete v._versions; }
+    }
+  };
+  merge(r => (r.sqlite_rowid == null ? null : [r.app, r.session_id, r.sqlite_table, r.sqlite_rowid, r.role].join("|")));
+  merge(r => (r.timestamp_utc && r.session_id && (r.content || thinkingOf(r)) ? [r.app, r.session_id, r.role, r.timestamp_utc].join("|") : null));
+  return hidden;
+}
+// Did the text change between saved copies (a replay is worth showing), or are they the same text kept twice?
+const growsOverVersions = r => (r._versions || []).some(v => (v.content || "") !== (r.content || "") || thinkingOf(v) !== thinkingOf(r));
+
 function buildIndex(records) {
+  const hidden = collapseVersions(records);
   const idx = {
     byId: new Map(), sessions: new Map(), results: new Map(), assistantByRow: new Map(),
     fileOps: new Map(), callByKey: new Map(), prompts: new Map(), actions: [], typeCounts: {},
   };
+  idx.hiddenVersions = hidden.size;
   for (const r of records) {
     idx.byId.set(r.record_id, r);
+    if (hidden.has(r.record_id)) continue;   // an earlier saved copy: shown inside its final message
     idx.typeCounts[r.artifact_type] = (idx.typeCounts[r.artifact_type] || 0) + 1;
     if (r.artifact_type === "config" && r.extra?.setting === "system_prompt" && r.extra?.hash) idx.prompts.set(r.extra.hash, r);
     if (r.artifact_type === "tool_call") {
@@ -257,6 +298,6 @@ function buildIndex(records) {
   idx.sessionList.forEach((s, n) => { s.n = n + 1; });
   idx.actions.sort(cmpRecords);
   idx.actions.forEach((r, n) => { r._n = n + 1; });
-  idx.timeline = [...records].sort(cmpRecords);
+  idx.timeline = records.filter(r => !hidden.has(r.record_id)).sort(cmpRecords);
   return idx;
 }
