@@ -26,8 +26,9 @@ function renderOverview(body) {
     tile(deleted, "Deleted, recovered", `${fmtN(notIntact)} records not intact`, deleted ? "alert" : ""),
     tile(missingTotal, "Missing", "known to exist, not retrieved", missingTotal ? "alert" : ""),
     tile(warnings.length, "Warnings", "from the parser", warnings.length ? "warn" : "")));
+  const sessionsSlot = h("div");   // the sessions table goes right under the tiles; it is built below
+  body.append(sessionsSlot);
   body.append(modelsCard(sm.models));
-  body.append(missingCard(cur, sm.gaps));
   body.append(keywordsCard(cur, sm.keywords));
 
   // attribution
@@ -73,11 +74,12 @@ function renderOverview(body) {
       gapsFor(s.sid).length ? h("span", { class: "badge danger", title: gapsFor(s.sid).map(g => g.explanation).join(" ") },
         `${fmtN(gapsFor(s.sid).reduce((a, g) => a + g.missing, 0))} missing`) : null,
       !s.notIntact && !gapsFor(s.sid).length ? h("span", { class: "faint" }, "–") : null)));
-  body.append(h("div", { class: "section" },
+  sessionsSlot.replaceWith(h("div", { class: "section" },
     h("div", { class: "section-title" }, h("h2", null, "Sessions"), h("span", { class: "muted" }, `times in ${tzLabel()}`)),
     h("div", { class: "card" }, sessRows.length ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
       h("thead", null, h("tr", null, ["#", "Session", "Agent", "Channel", "Started", "Prompts", "Messages", "Actions", "Recovery"].map(t => h("th", null, t)))),
-      h("tbody", null, sessRows))) : h("div", { class: "empty" }, "No agent sessions were found in this collection."))));
+      h("tbody", null, sessRows))) : h("div", { class: "empty" }, "No agent sessions were found in this collection."))),
+    missingCard(cur, sm.gaps));
 
   // evidence + recovery
   const hermes = sm.hermes || [];
