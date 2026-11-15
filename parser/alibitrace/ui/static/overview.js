@@ -28,6 +28,7 @@ function renderOverview(body) {
     tile(warnings.length, "Warnings", "from the parser", warnings.length ? "warn" : "")));
   body.append(modelsCard(sm.models));
   body.append(missingCard(cur, sm.gaps));
+  body.append(keywordsCard(cur, sm.keywords));
 
   // attribution
   const byAttr = {};
@@ -164,6 +165,65 @@ function missingCard(cur, gaps) {
     h("div", { class: "table-wrap" }, h("table", { class: "table gap-table" },
       h("thead", null, h("tr", null, ["Session", "Missing", "How we know, and what survives"].map(t => h("th", null, t)))),
       h("tbody", null, rows)))));
+}
+
+// Terms of interest across every chat (summary.keywords): URLs, IPs, attack terms, risky commands...
+const KW_WHERE_ORDER = ["prompt", "reply", "thinking", "action", "tool output"];
+let kwSel = null;
+function keywordsCard(cur, kw) {
+  const head = (sub) => h("div", { class: "section-title" }, h("h2", null, "Keywords across all chats"), h("span", { class: "muted" }, sub));
+  if (!kw) {
+    return h("div", { class: "section" }, head("URLs, attack terms, risky commands and other leads"),
+      h("div", { class: "card card-pad muted" }, "This case was parsed by an older version that did not look for keywords. Use Parse again (under Evidence) to check it."));
+  }
+  const cats = (kw.categories || []).filter(c => c.items?.length);
+  const sub = `found in ${fmtN(kw.texts_scanned)} prompts, replies, thinking, tool calls and tool outputs; a match is a lead to read in context`;
+  if (!cats.length) return h("div", { class: "section" }, head(sub), h("div", { class: "card card-pad muted" }, "No URLs, IP addresses or terms of interest were found in the chats."));
+  if (!cats.some(c => c.id === kwSel)) kwSel = (cats.find(c => c.id !== "prompt_words") || cats[0]).id;
+
+  const list = h("div", { class: "kw-list" });
+  const chips = h("div", { class: "chips kw-chips" });
+  const draw = () => {
+    chips.replaceChildren(...cats.map(c => h("button", { class: `chip${c.id === "prompt_words" ? "" : " kw-flag"}`, type: "button", "aria-pressed": String(c.id === kwSel),
+      onclick: () => { kwSel = c.id; draw(); } }, c.label, h("span", { class: "n" }, fmtN(c.distinct)))));
+    const cat = cats.find(c => c.id === kwSel);
+    list.replaceChildren(...cat.items.map(it => kwRow(cur, cat, it)));
+    if (cat.distinct > cat.items.length) list.append(h("p", { class: "help" }, `Showing the ${fmtN(cat.items.length)} most frequent of ${fmtN(cat.distinct)}.`));
+  };
+  draw();
+  return h("div", { class: "section" }, head(sub), h("div", { class: "card card-pad" }, chips, list));
+}
+
+function kwRow(cur, cat, it) {
+  const where = KW_WHERE_ORDER.filter(w => it.where?.[w]).map(w => h("span", { class: "badge outline" }, `${fmtN(it.where[w])} ${w}${it.where[w] > 1 && w !== "thinking" && w !== "tool output" ? "s" : ""}`));
+  const when = it.first_utc ? (it.first_utc === it.last_utc ? fmtTs(it.first_utc) : `${fmtTs(it.first_utc)} → ${fmtTs(it.last_utc)}`) : "";
+  const showVariants = it.variants?.length && !(it.variants.length === 1 && it.variants[0] === it.term);
+  return h("details", { class: "fold kw-item" },
+    h("summary", null,
+      h("span", { class: `kw-term ${cat.id === "prompt_words" ? "" : "mono"}` }, it.term),
+      h("span", { class: "kw-count" }, `${fmtN(it.records)} ${it.records === 1 ? "record" : "records"} · ${fmtN(it.sessions.length)} ${it.sessions.length === 1 ? "session" : "sessions"}`),
+      h("span", { class: "kw-where" }, where),
+      h("span", { class: "faint kw-when" }, when)),
+    h("div", { class: "fold-body" },
+      showVariants ? h("div", { class: "kw-variants" }, h("div", { class: "faint" }, cat.id === "urls" ? "Addresses seen" : cat.id === "wallets" ? "Type" : "As written"),
+        h("ul", null, it.variants.map(v => h("li", { class: "mono" }, v)))) : null,
+      h("ul", { class: "kw-examples" }, it.examples.map(e => kwExample(cur, e))),
+      it.records > it.examples.length ? h("p", { class: "help" }, `Showing ${fmtN(it.examples.length)} of ${fmtN(it.records)} records. Search for it on the Timeline tab to see them all.`) : null,
+      h("button", { class: "btn small", type: "button", onclick: () => { state.tl = { ...state.tl, q: it.term, sel: null }; location.hash = caseHash(cur.id, "timeline"); } }, "Find on the timeline")));
+}
+
+function kwExample(cur, e) {
+  let r = cur.idx.byId.get(e.record_id);
+  if (r?._finalId) r = cur.idx.byId.get(r._finalId) || r;
+  const s = e.session_id ? cur.idx.sessions.get(e.session_id) : null;
+  const listed = s && cur.idx.sessionList.includes(s);
+  const open = () => { if (!r) return; if (listed) showInConversation(r); else openDrawer(r); };
+  return h("li", { class: r ? "click" : null, onclick: open, title: r ? (listed ? "Show it in the conversation" : "Show the record") : null },
+    h("div", { class: "kw-ex-head" }, h("span", { class: "badge outline" }, e.where),
+      listed ? h("span", null, `${s.n}. `, sessionTitleEl(s)) : h("span", { class: "faint mono" }, e.session_id ? clip(e.session_id, 40) : "no session"),
+      e.provenance && e.provenance !== "intact" ? provBadge(e) : null,
+      h("span", { class: "faint" }, e.timestamp_utc ? fmtTs(e.timestamp_utc) : "no time")),
+    h("div", { class: "kw-snippet" }, e.before, h("mark", null, e.match), e.after));
 }
 
 // What each model name really is: the weights behind it, from manifests and Ollama's load log.

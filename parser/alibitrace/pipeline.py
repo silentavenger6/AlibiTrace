@@ -141,6 +141,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         gaps = find_gaps(records)
         from .models import identify_models
         models = identify_models(records)
+        from .keywords import find_keywords
+        keywords = find_keywords(records)
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))
 
@@ -181,6 +183,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             "integrity": source.integrity,
             "gaps": gaps,
             "models": models,
+            "keywords": keywords,
             **ctx.summary,
             "warnings": ctx.warnings,
         }

@@ -150,6 +150,20 @@ def render(summary: dict) -> str:
                        f"| {_cell('; '.join(m.get('evidence') or []) or 'no manifest or load log for this name')} |")
         out.append("")
 
+    kw = summary.get("keywords") or {}
+    found = [c for c in kw.get("categories") or [] if c.get("items")]
+    if found:
+        out += ["### Keywords across all chats", "",
+                f"Terms of interest in {kw.get('texts_scanned', 0)} prompts, replies, thinking, tool calls and tool "
+                "outputs (logs and configuration are not scanned; streamed copies of a message count once). "
+                "A match is a lead to read in context, not a finding on its own.", "",
+                "| Category | Keyword | Records | Sessions | Where |", "|---|---|---|---|---|"]
+        for c in found:
+            for i in c["items"][:10]:
+                where = ", ".join(f"{n} {w}" for w, n in sorted(i["where"].items(), key=lambda x: -x[1]))
+                out.append(f"| {_cell(c['label'])} | {_cell(i['term'])} | {i['records']} | {len(i['sessions'])} | {_cell(where)} |")
+        out.append("")
+
     gaps = summary.get("gaps") or {}
     out += ["### What is missing", ""]
     if gaps.get("items"):
