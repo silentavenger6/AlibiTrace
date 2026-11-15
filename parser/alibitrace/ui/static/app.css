@@ -344,6 +344,7 @@ pre.code, pre.out {
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 560px; overflow: auto;
 }
 pre.code.cmd::before { content: "$ "; color: var(--faint); }
+pre.code.payload { border-left: 3px solid var(--accent); color: var(--text); }
 .arg-label { font-size: 11.5px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; margin-top: 8px; }
 .arg-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; margin-top: 8px; }
 .arg-list dt { color: var(--muted); font-family: var(--mono); }

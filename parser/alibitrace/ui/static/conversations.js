@@ -209,6 +209,9 @@ function messageItem(r) {
   return el;
 }
 
+const PAYLOAD_ARGS = new Set(["content", "contents", "file_text", "text", "new_string", "old_string",
+  "new_str", "old_str", "new_text", "old_text", "patch", "diff", "body", "code", "script", "input", "data"]);
+
 function argsView(r) {
   const p = argPrimary(r.tool_name, r.tool_args);
   const out = [];
@@ -220,7 +223,15 @@ function argsView(r) {
     out.push(h("div", { class: "arg-label" }, p.key));
     out.push(longText(p.text, p.key === "command" ? "code cmd" : "code", 8000));
   }
-  const rest = Object.entries(p.a).filter(([k]) => k !== p.key);
+  const others = Object.entries(p.a).filter(([k]) => k !== p.key);
+  // Text the tool writes or substitutes gets its own block, so it is not lost
+  // among short options.
+  const payload = others.filter(([k, v]) => typeof v === "string" && v && PAYLOAD_ARGS.has(k));
+  for (const [k, v] of payload) {
+    out.push(h("div", { class: "arg-label" }, k));
+    out.push(longText(v, "code payload", 8000));
+  }
+  const rest = others.filter(e => !payload.includes(e));
   if (rest.length) {
     out.push(h("dl", { class: "arg-list" }, rest.flatMap(([k, v]) => [
       h("dt", null, k), h("dd", null, clip(typeof v === "string" ? v : JSON.stringify(v), 600))])));
