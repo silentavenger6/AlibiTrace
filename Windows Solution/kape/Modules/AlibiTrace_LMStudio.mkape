@@ -1,0 +1,13 @@
+Description: AlibiTrace LM Studio conversations, presets, logs and model metadata analysis
+Category: AlibiTrace
+Author: AlibiTrace
+Version: 1.0
+Id: 29188dfa-9cab-4f56-80b6-0e59450fa3c3
+ExportFormat: csv
+Processors:
+    -
+        Executable: AlibiTrace\AlibiTrace.exe
+        CommandLine: parse %sourceDirectory% --out %destinationDirectory% --input-format kape --app lmstudio --no-carve
+        ExportFormat: csv
+# KAPE quotes substitutions; do not add a second layer of quotes.
+# Use --lmstudio-home for custom data directories.

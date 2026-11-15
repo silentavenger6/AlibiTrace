@@ -315,7 +315,7 @@ function sessionTitleEl(s, tag = "strong") {
   return h(tag, { class: "derived-title", title: `No title was stored for this session; showing its ${basis}` },
     h("em", null, text), " ", h("span", { class: "badge outline tiny-badge" }, basis));
 }
-const APP_NAMES = { hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama" };
+const APP_NAMES = { hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama", lmstudio: "LM Studio" };
 function appName(app) {
   return APP_NAMES[app] || (app ? app.charAt(0).toUpperCase() + app.slice(1) : "");
 }

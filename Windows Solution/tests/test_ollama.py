@@ -274,7 +274,7 @@ class OllamaTests(unittest.TestCase):
                       ollama_model_roots=["D:/OllamaModels"])
         rows = [json.loads(line) for line in (self.out / "records.jsonl").read_text().splitlines()]
         self.assertEqual({r["app"] for r in rows}, {"hermes", "ollama"})
-        self.assertEqual(set(summary["selected_applications"]), {"hermes", "ollama", "openclaw"})
+        self.assertEqual(set(summary["selected_applications"]), {"hermes", "ollama", "openclaw", "lmstudio"})
         self.assertTrue(validate_output(str(self.out))["valid"])
 
     def test_synthetic_ground_truth_scores_deleted_and_superseded_separately(self):

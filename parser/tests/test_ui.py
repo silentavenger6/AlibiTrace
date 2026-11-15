@@ -167,6 +167,33 @@ class UiServerTests(unittest.TestCase):
         self.assertEqual(case["status"], "ready", case.get("error"))
         self.assertGreater(case["result"]["tool_calls"], 0)
 
+    def test_lmstudio_zip_collection_is_parsed(self):
+        conv_json = json.dumps([{
+            "id": "chat-ui-test",
+            "name": "LM Studio UI Test",
+            "createdAt": 1700000000000,
+            "messages": [
+                {
+                    "id": "m1",
+                    "role": "user",
+                    "versions": [{"role": "user", "type": "singleStep", "content": [{"text": "Hello LM Studio"}]}],
+                    "currentlySelected": 0,
+                },
+                {
+                    "id": "m2",
+                    "role": "assistant",
+                    "versions": [{"role": "assistant", "type": "singleStep", "content": [{"text": "Hello there!"}]}],
+                    "currentlySelected": 0,
+                }
+            ]
+        }]).encode("utf-8")
+        case = self.upload_zip("lmstudio-case.zip", [
+            ("C/Users/Analyst/.lmstudio/conversations/chat.json", conv_json)
+        ])
+        self.assertEqual(case["status"], "ready", case.get("error"))
+        self.assertGreater(case["result"]["records"], 0)
+        self.assertEqual(case["result"]["sessions"], 1)
+
     def test_page_and_static_files_are_served_with_a_csp(self):
         status, headers, body = self.request("GET", "/")
         self.assertEqual(status, 200)

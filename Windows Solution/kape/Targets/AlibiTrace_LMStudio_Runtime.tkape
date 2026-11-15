@@ -1,0 +1,46 @@
+Description: AlibiTrace LM Studio server logs, app logs, and model metadata
+Author: AlibiTrace
+Version: 1.0
+Id: 1b57af49-32c1-4277-910f-2f9d241c4661
+RecreateDirectories: true
+Targets:
+    -
+        Name: LM Studio server logs
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\server-logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio legacy server logs
+        Category: Applications
+        Path: C:\Users\%user%\.cache\lm-studio\server-logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio desktop app logs
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Roaming\LM Studio\logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio desktop app logs (lowercase)
+        Category: Applications
+        Path: C:\Users\%user%\AppData\Roaming\lm-studio\logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio model configurations and metadata
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\models\
+        Recursive: true
+        FileMask: '*.json'
+    -
+        Name: LM Studio legacy model configurations and metadata
+        Category: Applications
+        Path: C:\Users\%user%\.cache\lm-studio\models\
+        Recursive: true
+        FileMask: '*.json'
+# Documentation
+# https://lmstudio.ai/docs
+# Excludes binary model weights (*.gguf, *.bin, *.safetensors) by restricting model masks to *.json.
+# Server logs record endpoint calls, loaded model identifiers, and generation performance.

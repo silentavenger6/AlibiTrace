@@ -115,7 +115,7 @@ def extract_zip(archive: str, dest: str) -> int:
 AGENT_TYPES = ("session", "message", "tool_call", "prompt_history")
 SUPPORTED_TEXT = ("AlibiTrace reads a UAC collection (uac-<host>-<os>-<time>.tar.gz, as UAC wrote it, "
                   "or that archive zipped), KAPE target output (a zip of the folder with the drive "
-                  "folders such as C/), or a copied Hermes, OpenClaw or Ollama data folder.")
+                  "folders such as C/), or a copied Hermes, OpenClaw, Ollama or LM Studio data folder.")
 
 
 def describe_upload(path: str, limit: int = 12) -> str:

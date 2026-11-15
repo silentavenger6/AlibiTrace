@@ -43,6 +43,11 @@ def _print_summary(summary: dict, out_dir: str) -> None:
     for store in summary.get("ollama", []):
         print(f"  ollama    {store['root']}: {store.get('records', 0)} records "
               f"({store.get('surface', 'unknown')}, schema {store.get('schema_version')})")
+    for store in summary.get("lmstudio", []):
+        roots_str = ", ".join(store.get("roots", [])) or "default"
+        print(f"  lmstudio  {roots_str}: {store.get('conversations', 0)} conversations, "
+              f"{store.get('messages', 0)} messages ({store.get('historical_candidate_versions', 0)} historical versions), "
+              f"{store.get('presets', 0)} presets, {store.get('log_events', 0)} log events, {store.get('models', 0)} models")
     print(f"  provenance  {c['by_provenance']}")
     print(f"  attribution {c['by_attribution']}")
     for cv in summary.get("carving", []):
@@ -75,8 +80,9 @@ def _main(argv: list | None = None) -> int:
     p.add_argument("--show-secrets", action="store_true", help="do not redact credentials in the output")
     p.add_argument("--workspace", help="working directory for evidence copies (default: temporary, deleted)")
     p.add_argument("--keep-workspace", action="store_true")
-    p.add_argument("--app", choices=("hermes", "ollama", "openclaw", "all"), default="all")
+    p.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "all"), default="all")
     p.add_argument("--openclaw-home", action="append", default=[], help="original collected OpenClaw state root (repeatable)")
+    p.add_argument("--lmstudio-home", action="append", default=[], help="original collected LM Studio root (repeatable)")
     p.add_argument("--ollama-home", action="append", default=[], help="original .ollama root (repeatable)")
     p.add_argument("--ollama-desktop", action="append", default=[], help="original Ollama desktop data directory")
     p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
@@ -104,8 +110,9 @@ def _main(argv: list | None = None) -> int:
     scan.add_argument("-o", "--out", required=True)
     scan.add_argument("--input-format", choices=("auto", "kape", "rawdir"), default="auto")
     scan.add_argument("--hermes-home", action="append", default=[])
-    scan.add_argument("--app", choices=("hermes", "ollama", "openclaw", "all"), default="all")
+    scan.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "all"), default="all")
     scan.add_argument("--openclaw-home", action="append", default=[])
+    scan.add_argument("--lmstudio-home", action="append", default=[])
     scan.add_argument("--ollama-home", action="append", default=[])
     scan.add_argument("--ollama-desktop", action="append", default=[])
     scan.add_argument("--ollama-models", action="append", default=[])
@@ -133,7 +140,8 @@ def _main(argv: list | None = None) -> int:
             summary = run(args.input, args.out, input_format=args.input_format,
                           hermes_homes=args.hermes_home, scan_only=True, app=args.app,
                           ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
-                          ollama_model_roots=args.ollama_models, openclaw_homes=args.openclaw_home)
+                          ollama_model_roots=args.ollama_models, openclaw_homes=args.openclaw_home,
+                          lmstudio_homes=args.lmstudio_home)
         except (OSError, ValueError) as exc:
             print(f"alibitrace: {exc}", file=sys.stderr)
             return 2
@@ -168,7 +176,8 @@ def _main(argv: list | None = None) -> int:
                       workspace=args.workspace, keep_workspace=args.keep_workspace, original_root=args.original_root,
                       input_format=args.input_format, hermes_homes=args.hermes_home, app=args.app,
                       ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
-                      ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments, openclaw_homes=args.openclaw_home)
+                      ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments,
+                      openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home)
         _print_summary(summary, args.out)
         return 0
 

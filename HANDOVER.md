@@ -16,7 +16,7 @@ This is a continuation reference, not a request to execute the entire backlog.
 - Shared Python package in `parser/alibitrace/`, version **0.2.0**, record schema
   **1.0**. Reused by Linux/UAC and Windows/KAPE; do not fork a Windows-only parser.
 - CLI: parse, carve, schema, ui, scan and validate. Application selection is
-  `--app hermes|ollama|openclaw|all`, default all. Adapter registry: `apps/registry.py`.
+  `--app hermes|ollama|openclaw|lmstudio|all`, default all. Adapter registry: `apps/registry.py`.
 - KAPE drive-folder reader: `inputs/kape.py`; Windows collection definitions,
   executable build scripts and tests: `Windows Solution/`.
 - SQLite recovery: shared `parser/alibitrace/sqlite/`. Existing provenance labels
@@ -44,9 +44,23 @@ Model weights are excluded from implicit acquisition/analysis. CLI history does
 not establish responses or times. Candidate prompt/runtime associations remain
 unconfirmed. Linux-specific Ollama collection profiles are outside this milestone.
 
-Registered adapters are **Hermes, Ollama and the initial OpenClaw adapter**.
-OpenClaw coverage and limits are recorded below; it is not full log/recovery
-support. LM Studio, Windows execution corroboration, RAM/VRAM analysis and
+**LM Studio:** Modern `%USERPROFILE%\.lmstudio` and legacy `%USERPROFILE%\.cache\lm-studio`,
+AppData logs, custom pointer `.lmstudio-home-pointer`, and CLI `--lmstudio-home`.
+Internal conversation JSON arrays (`.conversation.json` and `.json`), active turns
+(`currentlySelected`) as primary intact records, and superseded/regenerated versions
+tracked as historical candidates in `extra` (`version_status="superseded_candidate"`,
+`is_selected_version=False`) with stable locators (`msg:<seq>:v:<idx>`). Extracts singleStep
+and multiStep content blocks, `<think>...</think>` tags and `reasoning_content` properties
+into `extra.reasoning_content`. Presets (`config-presets`, `system-prompt-presets`) parsed
+into `config` records. Server and App logs parsed into `log_event` records (`provenance="log_only"`).
+Model configs and manifests (`models/**/*.json`) parsed into `config` records; model binary
+weights (`*.gguf`, `*.bin`, `*.safetensors`) are strictly excluded from collection and parsing.
+Multi-turn candidate attribution: assistant messages paired with preceding user instructions
+in the same conversation thread as `inferred_candidate`.
+
+Registered adapters are **Hermes, Ollama, OpenClaw, and LM Studio**.
+OpenClaw and LM Studio coverage and limits are recorded below; neither is full OS
+execution corroboration. Windows execution corroboration, RAM/VRAM analysis and
 confirmed cloud-use attribution remain unimplemented. Never infer OS execution
 from tool output.
 
@@ -54,7 +68,7 @@ from tool output.
 
 | Evidence | Observed result | Boundary |
 |---|---|---|
-| Combined post-merge suite | 51 parser/UI + 36 Windows tests = 87 passed | Synthetic/regression coverage |
+| Combined post-merge suite | 79 parser/UI + 58 Windows tests = 137 passed | Synthetic/regression coverage |
 | Packaged UI smoke | Synthetic upload parsed to 47 records; assets and manifest download passed | Not full Ollama UX validation |
 | Synthetic Ollama exe smoke | 38 records; validation passed; JSONL matched Python source | Not general recovery accuracy |
 | Local installed Ollama capture, 2026-10-23 | 4 chats, 17 current messages; all titles/content/roles/chat links independently matched | Captured schema 19; installed application version not established |
@@ -181,6 +195,42 @@ message ids), SQLite page recovery was unchanged (21 rows) and the index rebuilt
 records were emitted. Not validated: indexes after automerge/`optimize`, secure-delete,
 detail=column/none, non-default trigram options, and superseded (updated) row text
 for live ids, which is not emitted.
+
+## LM Studio implementation — 2026-11-15
+
+User selected Windows LM Studio implementation; synthetic fixtures and Windows KAPE
+definitions added. Shared adapter implemented in `apps/lmstudio.py`, wired through
+registry, CLI (`--app lmstudio`, repeatable `--lmstudio-home`), pipeline, and default
+all-mode. Multi-turn candidate attribution pairs assistant responses with preceding
+user instructions within the same conversation thread (`inferred_candidate`).
+
+Discovers and parses:
+- Modern `%USERPROFILE%\.lmstudio` and legacy `%USERPROFILE%\.cache\lm-studio` roots,
+  custom `%USERPROFILE%\.lmstudio-home-pointer` redirection files, and AppData logs
+  (`AppData\Roaming\LM Studio\logs` and `AppData\Roaming\lm-studio\logs`).
+- Conversation JSON files (`.conversation.json` and `.json` in `conversations/`):
+  session records, messages with version branching (`versions` array, `currentlySelected`),
+  singleStep and multiStep content structures, and reasoning blocks extracted from
+  `<think>...</think>` tags and `reasoning_content` properties into `extra.reasoning_content`.
+  Active turns are preserved as primary intact records; superseded/regenerated versions
+  are emitted as historical candidates in `extra` (`version_status="superseded_candidate"`,
+  `is_selected_version=False`) with unique locators (`msg:<seq>:v:<idx>`) ensuring stable IDs
+  without inflating active-conversation counts or dropping superseded edits.
+- Presets: `config-presets` and `system-prompt-presets` into `config` records.
+- Server logs: timestamp extraction into `log_event` records (`provenance="log_only"`).
+- Models: manifests and configuration files (`models/**/*.json`) into `config` records.
+  Model binary weights (`*.gguf`, `*.bin`, `*.safetensors`) are strictly excluded from
+  both KAPE collection definitions and parser extraction to preserve collection performance
+  and avoid reading gigabytes of model binaries.
+
+KAPE targets created:
+- `AlibiTrace_LMStudio_Conversations.tkape` (UUID: `1ca51022-3b88-40b9-b912-312ae6dc910c`)
+- `AlibiTrace_LMStudio_Runtime.tkape` (UUID: `1b57af49-32c1-4277-910f-2f9d241c4661`)
+KAPE module created:
+- `AlibiTrace_LMStudio.mkape` (UUID: `29188dfa-9cab-4f56-80b6-0e59450fa3c3`)
+
+Full documentation: `Windows Solution/docs/lmstudio_implementation.md`.
+Verified: 79 parser/UI tests + 58 Windows tests = **137 passed** (including 10 LM Studio tests and UI zip upload test).
 
 ## Immediate next task: view existing reports in the UI
 

@@ -120,8 +120,8 @@ const TYPE_LABEL = {
   config_snapshot: "Config snapshot", install: "Install", execution: "Execution", log_event: "Log line",
   deletion_indicator: "Deletion indicator", maintenance: "Maintenance",
 };
-// a model's thinking: Hermes stores it as reasoning, Ollama as thinking
-const thinkingOf = r => r?.extra?.reasoning || r?.extra?.thinking || "";
+// a model's thinking: Hermes/LM Studio store it as reasoning, Ollama as thinking
+const thinkingOf = r => r?.extra?.reasoning || r?.extra?.thinking || r?.extra?.reasoning_content || "";
 const help = (kind, key) => state.info?.help?.[kind]?.[key] || "";
 
 function provBadge(r, always = false) {

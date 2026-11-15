@@ -1,0 +1,46 @@
+Description: AlibiTrace LM Studio conversations and configuration presets
+Author: AlibiTrace
+Version: 1.0
+Id: 1ca51022-3b88-40b9-b912-312ae6dc910c
+RecreateDirectories: true
+Targets:
+    -
+        Name: LM Studio home pointer
+        Category: Applications
+        Path: C:\Users\%user%\
+        Recursive: false
+        FileMask: '.lmstudio-home-pointer'
+    -
+        Name: LM Studio conversations
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\conversations\
+        Recursive: true
+        FileMask: '*.json*'
+    -
+        Name: LM Studio legacy conversations
+        Category: Applications
+        Path: C:\Users\%user%\.cache\lm-studio\conversations\
+        Recursive: true
+        FileMask: '*.json*'
+    -
+        Name: LM Studio configuration presets
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\config-presets\
+        Recursive: true
+        FileMask: '*.json*'
+    -
+        Name: LM Studio system prompt presets
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\system-prompt-presets\
+        Recursive: true
+        FileMask: '*.json*'
+    -
+        Name: LM Studio legacy configuration presets
+        Category: Applications
+        Path: C:\Users\%user%\.cache\lm-studio\config-presets\
+        Recursive: true
+        FileMask: '*.json*'
+# Scopes LM Studio chat conversation histories, presets and custom root pointer.
+# Model weights (*.gguf) and application binaries are intentionally excluded.
+# Conversation contents and system prompts may contain sensitive investigator or user data.
+# Customize path scope for custom data directories pointed by .lmstudio-home-pointer.

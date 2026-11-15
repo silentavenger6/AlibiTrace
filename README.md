@@ -2,7 +2,7 @@
 
 Do you have what it takes to be an alibi?! Never fear, we will trace down every single artifact that's produced by an LLM. We will expose them to the world. We will show them that humans are superior. We are AlibiTrace.
 
-AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw), recovers deleted data, and shows each conversation in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
+AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw, LM Studio), recovers deleted data, and shows each conversation in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
 
 | Part | What it is | Where it lives |
 |---|---|---|
@@ -43,7 +43,7 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
    ![KAPE Targets folder](docs/images/image-1.png)
 4. As Administrator, from the KAPE folder:
    ```powershell
-   .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw --tflush
+   .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime --tflush
    ```
 5. Zip the contents of `E:\Evidence\Collection` from inside the folder, so the drive folders (`C\`) sit at the top of the zip and there is no nested folder.
 
@@ -182,19 +182,22 @@ Targets:
 - `AlibiTrace_Ollama_Runtime`: Ollama logs, CLI history, config and model manifests. Model weights are excluded.
 - `AlibiTrace_Ollama_Desktop`: the Ollama desktop app's SQLite database and sidecar files.
 - `AlibiTrace_OpenClaw`: OpenClaw agent sessions (SQLite and legacy JSONL).
+- `AlibiTrace_LMStudio_Conversations`: LM Studio chat conversations, presets, and home pointer.
+- `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs and model metadata (model weights excluded).
 
 Modules:
 
 - `AlibiTrace`: runs `parse --input-format kape --no-carve`.
 - `AlibiTrace_Ollama`: the same, with `--app ollama`.
 - `AlibiTrace_OpenClaw`: the same, with `--app openclaw`.
+- `AlibiTrace_LMStudio`: the same, with `--app lmstudio`.
 
 ### 9c. Collect (on the target)
 
 From the KAPE kit, as Administrator:
 
 ```powershell
-.\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw
+.\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime
 ```
 
 Keep the collection's recreated drive layout, for example `Collection\C\Users\Alice\AppData\Local\hermes\state.db`. The parser takes drive letters and original paths from that layout.
@@ -243,9 +246,9 @@ Useful options:
 
 | Option | Effect |
 |---|---|
-| `--app hermes\|ollama\|openclaw\|all` | Which applications to parse (default `all`) |
+| `--app hermes\|ollama\|openclaw\|lmstudio\|all` | Which applications to parse (default `all`) |
 | `--tz Europe/London` | Override the evidence host's time zone |
-| `--hermes-home`, `--ollama-home`, `--ollama-desktop`, `--ollama-models` | Point at relocated, already-collected application folders |
+| `--hermes-home`, `--ollama-home`, `--ollama-desktop`, `--ollama-models`, `--openclaw-home`, `--lmstudio-home` | Point at relocated, already-collected application folders |
 | `--no-recovery` / `--no-carve` | Skip deleted-row recovery / swap and unallocated carving |
 | `--show-secrets` | Keep credentials instead of `[REDACTED:<type>]` |
 | `--workspace DIR --keep-workspace` | Keep the working copies for review |

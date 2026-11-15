@@ -74,7 +74,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         hermes_homes: Optional[list] = None, scan_only: bool = False, app: str = "all",
         ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
         ollama_model_roots: Optional[list] = None, extract_attachments: bool = False,
-        openclaw_homes: Optional[list] = None) -> dict:
+        openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None) -> dict:
     require_separate_paths(input_path, out_dir, workspace)
     selected = adapters(app)
     started = datetime.now(timezone.utc)
@@ -89,6 +89,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         ctx.ollama_desktop_dirs = [h.replace("\\", "/").rstrip("/") for h in (ollama_desktop_dirs or [])]
         ctx.ollama_model_roots = [h.replace("\\", "/").rstrip("/") for h in (ollama_model_roots or [])]
         ctx.openclaw_homes = [h.replace("\\", "/").rstrip("/") for h in (openclaw_homes or [])]
+        ctx.lmstudio_homes = [h.replace("\\", "/").rstrip("/") for h in (lmstudio_homes or [])]
         ctx.output_dir = out_dir
         ctx.extract_attachments = extract_attachments
         if tz:
@@ -113,7 +114,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             if not spec.roots:
                 # Auto/all mode stays quiet for absent optional apps when another app is found.
                 if app != "all" or not any(s.roots for _, _, s in discovered):
-                    label = "Hermes Agent home" if name == "hermes" else f"{name.title()} artifacts"
+                    label = "Hermes Agent home" if name == "hermes" else ("LM Studio artifacts" if name == "lmstudio" else f"{name.title()} artifacts")
                     ctx.warn(f"no {label} found in the input; custom paths may need explicit path options")
             if not scan_only:
                 records += module.collect(ctx)
@@ -134,6 +135,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         attribution["ollama"] = link_records([r for r in records if r.app == "ollama"])
         from .apps.openclaw import link_records as link_openclaw
         attribution["openclaw"] = link_openclaw([r for r in records if r.app == "openclaw"])
+        from .apps.lmstudio import link_records as link_lmstudio
+        attribution["lmstudio"] = link_lmstudio([r for r in records if r.app == "lmstudio"])
         assign_ids(records)
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
