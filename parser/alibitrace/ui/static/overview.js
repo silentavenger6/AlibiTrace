@@ -26,9 +26,9 @@ function renderOverview(body) {
     tile(deleted, "Deleted, recovered", `${fmtN(notIntact)} records not intact`, deleted ? "alert" : ""),
     tile(missingTotal, "Missing", "known to exist, not retrieved", missingTotal ? "alert" : ""),
     tile(warnings.length, "Warnings", "from the parser", warnings.length ? "warn" : "")));
-  const sessionsSlot = h("div");   // the sessions table goes right under the tiles; it is built below
-  body.append(sessionsSlot);
   body.append(modelsCard(sm.models));
+  const sessionsSlot = h("div");   // sessions and what is missing go here; they are built below
+  body.append(sessionsSlot);
   body.append(keywordsCard(cur, sm.keywords));
 
   // attribution
