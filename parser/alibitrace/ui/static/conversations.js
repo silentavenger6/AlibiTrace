@@ -20,6 +20,7 @@ function renderConversations(body, sid) {
         badge("accent", sessionAgent(s)),
         badge("outline", channelLabel(s.rec?.channel || s.items[0]?.channel)),
         h("span", null, `${fmtN(s.msgs)} msgs · ${fmtN(s.calls)} actions`),
+        s.rec?.extra?.session_kind === "sub-session" ? badge("outline", "sub-session") : null,
         s.notIntact ? h("span", { class: "badge rec" }, "recovered") : null))));
   const main = h("div");
   body.append(h("div", { class: "conv" }, list, main));
@@ -39,6 +40,7 @@ function renderTranscript(main, s) {
     return h("label", { class: "check" }, cb, label);
   };
   toolbar.append(search, opt("thinking", "Expand thinking"), opt("outputs", "Expand outputs"), opt("logs", "Show log and system events"),
+    s.replays ? opt("replays", `Show ${fmtN(s.replays)} compaction copies`) : "",
     h("span", { class: "spacer" }), h("span", { class: "faint" }, `Times in ${tzLabel()}`));
   const content = h("div");
   main.append(sessionCard(s), toolbar, content);
@@ -67,6 +69,15 @@ function renderTranscript(main, s) {
 function missingSessionNote(s) {
   const recovered = s.items.filter(i => i.provenance !== "intact").length;
   const intact = s.items.length - recovered;
+  if (s.items.some(i => i.extra?.chain_status === "unlinked_chain")) {
+    return h("div", { class: "note" },
+      h("strong", null, "Recovered chat entries without a session. "),
+      `These ${fmtN(s.items.length)} ${appName(s.items[0]?.app)} chat entries (${fmtN(intact)} intact, ${fmtN(recovered)} recovered) `,
+      "are linked to each other through their previous-entry pointers, but no session row, current or recovered, points to them. ",
+      "One possible cause is a deleted session, such as a temporary or sub-agent session, whose entries survived in freed database pages. ",
+      "They are historical candidates: this does not show who deleted them or when. ",
+      "Not available: session title, model, working directory and system prompt.");
+  }
   return h("div", { class: "note" },
     h("strong", null, "Why is the session record missing? "),
     "No row for this session was found in the sessions table, including its write-ahead log and freed pages. ",
@@ -95,12 +106,18 @@ function sessionCard(s) {
   pair("Ended", x.ended_utc ? `${fmtTs(x.ended_utc)}${x.end_reason ? ` (${x.end_reason})` : ""}` : x.end_reason || null);
   pair("Model", modelEl(r?.model || s.items.find(i => i.model)?.model));
   pair("Model server", x.billing_base_url ? h("span", { class: "mono" }, x.billing_base_url) : null);
-  const firstPrompt = s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content);
+  const firstPrompt = s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content && !i.extra?.synthetic)
+    || s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content);
   pair("First prompt", firstPrompt ? h("button", { class: "linkish", type: "button", onclick: () => showInConversation(firstPrompt) }, clip(oneLine(firstPrompt.content), 200)) : null);
   pair("Activity", `${fmtN(s.prompts)} prompts, ${fmtN(s.msgs)} messages, ${fmtN(s.calls)} actions${x.api_call_count != null ? `, ${fmtN(x.api_call_count)} model calls` : ""}`);
   if (x.input_tokens != null) pair("Tokens", `${fmtN(x.input_tokens)} in, ${fmtN(x.output_tokens)} out`);
   pair("Working directory", x.cwd ? h("span", { class: "mono" }, x.cwd) : null);
   pair("Profile", x.profile_name);
+  pair("Project", x.project_name);
+  pair("Reasoning level", x.reasoning_level);
+  if (x.parent_session_id) pair("Parent session", sessionLink(x.parent_session_id));
+  if (x.sub_session_ids?.length) pair("Sub-sessions", h("span", { class: "links" }, x.sub_session_ids.map(sessionLink)));
+  if (s.replays) pair("Compaction copies", `${fmtN(s.replays)} entries ${appName(r?.app)} re-inserted when it compacted the conversation (hidden unless "Show compaction copies" is ticked)`);
   card.append(h("dl", { class: "kv" }, kv));
   const gaps = gapsFor(s.sid);
   if (gaps.length) {
@@ -118,6 +135,14 @@ function sessionCard(s) {
     card.append(h("p", { class: "help" }, `System prompt ${x.system_prompt_hash.slice(0, 12)}… is referenced but was not found in the collection.`));
   }
   return card;
+}
+
+// A button that opens another session of this case (parent or sub-session).
+function sessionLink(sid) {
+  const t = state.cur.idx.sessions.get(sid);
+  if (!t) return h("span", { class: "mono faint" }, sid);
+  return h("button", { class: "linkish", type: "button", onclick: () => { location.hash = caseHash(state.cur.id, "conversations", sid); } },
+    `${t.n ?? "?"}. ${clip(sessionTitle(t), 60)}`);
 }
 
 function matches(r, q) {
@@ -149,6 +174,7 @@ function transcript(s) {
   };
   for (const r of s.items) {
     const t = r.artifact_type;
+    if (isReplay(r) && !o.replays) continue;
     if (t === "message" && r.role === "user") startTurn(r);
     if (paired.has(r.record_id) || t === "file_operation") continue;
     const conversational = t === "message" || t === "tool_call" || t === "tool_result";
@@ -178,7 +204,8 @@ function messageItem(r) {
   el.append(h("div", { class: "item-head" },
     h("span", { class: "who" }, who),
     h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
-    r.extra?.synthetic ? h("span", { class: "badge warn", title: r.extra.synthetic }, "Injected by Hermes, not typed") : null,
+    isReplay(r) ? h("span", { class: "badge outline", title: "Copy re-inserted by LM Studio when it compacted the conversation" }, "compaction copy") : null,
+    r.extra?.synthetic && !isReplay(r) ? h("span", { class: "badge warn", title: r.extra.synthetic_reason || String(r.extra.synthetic) }, `Injected by ${appName(r.app)}, not typed`) : null,
     (r.channel || "").startsWith("fork:") ? h("span", { class: "badge outline" }, r.channel.slice(5)) : null,
     provBadge(r),
     r._versions?.length ? (growsOverVersions(r)
@@ -267,7 +294,7 @@ function callItem(r) {
     h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
     attrBadge(r), extBadge(r), provBadge(r),
     r.extra?.duration_s != null ? h("span", { class: "faint" }, fmtDuration(r.extra.duration_s)) : null,
-    h("span", { class: "faint" }, `#${r._n}`),
+    r._n != null ? h("span", { class: "faint" }, `#${r._n}`) : h("span", { class: "badge outline" }, "compaction copy"),
     h("span", { class: "actions" }, inspectBtn(r))));
   el.append(...argsView(r));
   if (ops.length) {

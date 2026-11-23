@@ -182,15 +182,15 @@ Targets:
 - `AlibiTrace_Ollama_Runtime`: Ollama logs, CLI history, config and model manifests. Model weights are excluded.
 - `AlibiTrace_Ollama_Desktop`: the Ollama desktop app's SQLite database and sidecar files.
 - `AlibiTrace_OpenClaw`: OpenClaw agent sessions (SQLite and legacy JSONL).
-- `AlibiTrace_LMStudio_Conversations`: LM Studio chat conversations, presets, and home pointer.
-- `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs and model metadata (model weights excluded).
+- `AlibiTrace_LMStudio_Conversations`: LM Studio chats, presets and home pointer. For LM Studio 0.4+ (the agent app), this includes each project's chat database (`.lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite` with its `-wal`), project names and the project workspaces the agent writes to.
+- `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs (including the agent app's `server-logs`) and model metadata (model weights excluded).
 
 Modules:
 
 - `AlibiTrace`: runs `parse --input-format kape --no-carve`.
 - `AlibiTrace_Ollama`: the same, with `--app ollama`.
 - `AlibiTrace_OpenClaw`: the same, with `--app openclaw`.
-- `AlibiTrace_LMStudio`: the same, with `--app lmstudio`.
+- `AlibiTrace_LMStudio`: the same, with `--app lmstudio`. Deleted chat entries in the agent app's databases are recovered as historical candidates.
 
 ### 9c. Collect (on the target)
 

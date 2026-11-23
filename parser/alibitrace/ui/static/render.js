@@ -243,6 +243,10 @@ function collapseVersions(records) {
 // Did the text change between saved copies (a replay is worth showing), or are they the same text kept twice?
 const growsOverVersions = r => (r._versions || []).some(v => (v.content || "") !== (r.content || "") || thinkingOf(v) !== thinkingOf(r));
 
+// LM Studio re-inserts copies of earlier messages when it compacts a long conversation. They are kept
+// as evidence but hidden by default and left out of counts, so the conversation is not shown twice.
+const isReplay = r => !!r?.extra?.compaction_replay;
+
 function buildIndex(records) {
   const hidden = collapseVersions(records);
   const idx = {
@@ -256,11 +260,13 @@ function buildIndex(records) {
     idx.typeCounts[r.artifact_type] = (idx.typeCounts[r.artifact_type] || 0) + 1;
     if (r.artifact_type === "config" && r.extra?.setting === "system_prompt" && r.extra?.hash) idx.prompts.set(r.extra.hash, r);
     if (r.artifact_type === "tool_call") {
-      idx.actions.push(r);
-      if (r.tool_call_id) idx.callByKey.set(key(r.session_id, r.tool_call_id), r);
+      if (!isReplay(r)) idx.actions.push(r);
+      const k = r.tool_call_id && key(r.session_id, r.tool_call_id);
+      if (k && (!isReplay(r) || !idx.callByKey.has(k))) idx.callByKey.set(k, r);
     }
-    if (r.artifact_type === "tool_result" && r.tool_call_id && !idx.results.has(key(r.session_id, r.tool_call_id))) {
-      idx.results.set(key(r.session_id, r.tool_call_id), r);
+    if (r.artifact_type === "tool_result" && r.tool_call_id) {
+      const k = key(r.session_id, r.tool_call_id), cur = idx.results.get(k);
+      if (!cur || (isReplay(cur) && !isReplay(r))) idx.results.set(k, r);
     }
     if (r.artifact_type === "file_operation" && r.tool_call_id) {
       const k = key(r.session_id, r.tool_call_id);
@@ -273,7 +279,7 @@ function buildIndex(records) {
     if (!r.session_id) continue;
     let s = idx.sessions.get(r.session_id);
     if (!s) {
-      s = { sid: r.session_id, rec: null, items: [], msgs: 0, prompts: 0, calls: 0, autonomous: 0, notIntact: 0, first: null, last: null };
+      s = { sid: r.session_id, rec: null, items: [], msgs: 0, prompts: 0, calls: 0, autonomous: 0, notIntact: 0, replays: 0, first: null, last: null };
       idx.sessions.set(r.session_id, s);
     }
     if (r.artifact_type === "session") {
@@ -281,6 +287,7 @@ function buildIndex(records) {
       continue;
     }
     s.items.push(r);
+    if (isReplay(r)) { s.replays++; continue; }
     if (r.artifact_type === "message" && (r.role === "user" || r.role === "assistant")) s.msgs++;
     if (r.artifact_type === "message" && r.role === "user" && !r.extra?.synthetic) s.prompts++;
     if (r.artifact_type === "tool_call") { s.calls++; if (r.attribution === "autonomous") s.autonomous++; }

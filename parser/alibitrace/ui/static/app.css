@@ -562,3 +562,5 @@ details.thinking[open] .think-preview { visibility: hidden; }
 .kw-snippet { font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .kw-snippet mark { background: var(--warn-bg); color: var(--text); font-weight: 600; padding: 0 2px; border-radius: 3px; }
 @media (max-width: 640px) { .kw-when { margin-left: 0; } }
+
+.links .linkish + .linkish { margin-left: 14px; }

@@ -43,23 +43,27 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(len(databases), 3)
         self.assertEqual([h["messages_live"] for h in databases], [9] * 3)
         self.assertEqual(len([r for r in rows if r["artifact_type"] == "tool_call"]), 9)
-        self.assertEqual(summary["attribution"]["native_call_links"], 6)
+        attribution = summary["attribution"]
+        self.assertEqual((attribution["scope"], attribution["homes"]), ("per Hermes home", 3))
+        self.assertEqual((attribution["tool_calls_user_requested"], attribution["tool_calls_autonomous"],
+                          attribution["tool_calls_unattributed"]), (3, 3, 3))
         by_id = {r["record_id"]: r for r in rows}
         self.assertEqual(len(by_id), len(rows))
         for r in rows:
             self.assertEqual(r["os"], "windows")
             self.assertRegex(r["source_sha256"], r"^[a-f0-9]{64}$")
-            candidate = r["extra"].get("candidate_instruction_id")
-            if candidate:
-                prompt = by_id[candidate]
+            # each user's actions are explained only by a prompt from the same database and session,
+            # even though all three databases reuse the same session id
+            instruction = r["originating_instruction_id"]
+            if r["artifact_type"] == "tool_call" and instruction:
+                prompt = by_id[instruction]
                 self.assertEqual(prompt["source_original_path"], r["source_original_path"])
                 self.assertEqual(prompt["session_id"], r["session_id"])
-                self.assertEqual(r["extra"]["attribution_status"], "inferred_candidate")
-            if r["artifact_type"] in ("tool_call", "tool_result"):
-                self.assertIsNone(r["originating_instruction_id"])
+                self.assertEqual(prompt["role"], "user")
+                self.assertIn(r["attribution"], ("user_requested", "autonomous"))
+            if r["session_id"] == "orphan-session" and r["artifact_type"] == "tool_call":
+                self.assertIsNone(instruction)
                 self.assertEqual(r["attribution"], "unattributed")
-            if r["session_id"] == "orphan-session":
-                self.assertIsNone(candidate)
         self.assertTrue(validate_output(str(self.out))["valid"])
         self.assertTrue(any(r["tool_status"] == "error" for r in rows))
 
@@ -176,8 +180,8 @@ class WindowsTests(unittest.TestCase):
         rows, _ = self.parse()
         prompt = next(r for r in rows if r["content"] == "Second instruction")
         action = next(r for r in rows if r["tool_call_id"] == "second-turn")
-        self.assertEqual(action["extra"]["candidate_instruction_id"], prompt["record_id"])
-        self.assertIsNone(action["originating_instruction_id"])
+        self.assertEqual(action["originating_instruction_id"], prompt["record_id"])
+        self.assertEqual(action["attribution"], "user_requested")
 
     def test_duplicate_native_call_ids_are_ambiguous(self):
         from alibitrace.schema import Record, assign_ids

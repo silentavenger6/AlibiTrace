@@ -95,11 +95,13 @@ def find_gaps(records: list) -> dict:
         # the session's own row (title, model, start time)
         sess = [r for r in rs if r.artifact_type == "session"]
         if not sess and any(r.artifact_type in ("message", "tool_call", "log_event") for r in rs):
+            chat = [r for r in rs if r.artifact_type in ("message", "tool_call", "tool_result")]
             items.append(_item(app, sid, "session_row", 1, "records that name this session", 0, 1,
                                1 if logs else 0,
                                "The session's own database row (title, model, source, start time) is gone and was "
                                "not recovered; the session is known only from "
-                               + (_plural(len(logs), "log line") if logs else "its other records") + "."))
+                               + (_plural(len(chat), "chat record") if chat
+                                  else _plural(len(logs), "log line") if logs else "its other records") + "."))
 
         # per-session message counter vs rows found
         for d in rs:

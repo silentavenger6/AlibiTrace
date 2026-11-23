@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 import hashlib
 import json
 import posixpath
 import re
+import sqlite3
+from types import SimpleNamespace
 
+from . import lmstudio_bionic as bionic
 from .registry import Discovery
 from ..redact import SECRET_KEY_NAME
-from ..timeutil import epoch_to_iso, iso_from_aware_string
+from ..timeutil import LocalTime, epoch_to_iso, iso, iso_from_aware_string
 
-SOURCE_BASIS = "LM Studio v0.2.x - v0.3.x"
+SOURCE_BASIS = "LM Studio v0.2.x - v0.3.x JSON conversations; LM Studio agent app (bionic) SQLite sessions"
 MAX_JSON = 32 * 1024 * 1024
 MAX_TEXT_FILE = 32 * 1024 * 1024
 MAX_CONTENT = 200_000
@@ -30,6 +34,7 @@ class Layout:
     logs: list
     models: list
     pointer_files: list
+    bionic: list = field(default_factory=list)   # one lmstudio_bionic.find() result per root
 
 
 def layout(ctx) -> Layout:
@@ -69,7 +74,14 @@ def layout(ctx) -> Layout:
     logs = []
     models = []
 
+    bionic_found = []
     for root in roots:
+        # LM Studio agent app (bionic): per-project SQLite chat databases and server logs
+        b = bionic.find(src, root)
+        if b["databases"] or b["logs"] or b["workspace"]:
+            bionic_found.append(b)
+            logs.extend(b["logs"])
+
         # Conversations (modern & legacy, flat or nested folder categories)
         conv_dir = root + "/conversations"
         if src.isdir(conv_dir):
@@ -110,6 +122,7 @@ def layout(ctx) -> Layout:
         logs=sorted(set(logs)),
         models=sorted(set(models)),
         pointer_files=sorted(set(pointer_files)),
+        bionic=bionic_found,
     )
     return ctx._lmstudio_layout
 
@@ -117,7 +130,14 @@ def layout(ctx) -> Layout:
 def discover(ctx) -> Discovery:
     found = layout(ctx)
     paths = set(found.conversations + found.presets + found.logs + found.models + found.pointer_files)
-    return Discovery(sorted(paths), databases=[], roots=found.roots)
+    databases = []
+    for b in found.bionic:
+        databases += [db for db, _, _ in b["databases"]]
+        paths.update(databases)
+        paths.update(b["sidecars"])
+        paths.update(b["projects"].values())
+        paths.update(p for p, _, _ in b["workspace"])
+    return Discovery(sorted(paths), databases=sorted(set(databases)), roots=found.roots)
 
 
 def read_bounded(ctx, path: str, limit: int) -> bytes:
@@ -286,9 +306,15 @@ class LMStudioCollector:
             "presets": 0,
             "log_events": 0,
             "models": 0,
+            "bionic_databases": [],
+            "workspace_files": 0,
         }
+        self.log_tz = None
 
     def collect(self) -> list:
+        # 0. LM Studio agent app (bionic) chat databases and project workspaces
+        self._collect_bionic()
+
         # 1. Pointer files
         for ppath in self.found.pointer_files:
             self._collect_pointer(ppath)
@@ -310,6 +336,34 @@ class LMStudioCollector:
             self._collect_model_metadata(mpath)
 
         return self.records
+
+    def _collect_bionic(self):
+        helpers = SimpleNamespace(where=where, clean=clean, text=text, read_bounded=read_bounded)
+        zones = []
+        for b in self.found.bionic:
+            names = bionic.project_names(self.ctx, b["projects"])
+            for db, pid, _ in b["databases"]:
+                parser = bionic.BionicDatabase(self.ctx, db, pid, names.get(pid, pid), helpers)
+                try:
+                    parser.parse()
+                except (OSError, ValueError, TypeError, sqlite3.DatabaseError, RecursionError) as exc:
+                    self.ctx.warn(f"{db}: LM Studio chat database parsing stopped ({type(exc).__name__}: {exc})")
+                self.records.extend(parser.records)
+                self.stats["bionic_databases"].append(parser.stats)
+                zones += [r.extra.get("client_time_zone") for r in parser.records
+                          if r.artifact_type == "session" and r.extra.get("client_time_zone")]
+            for path, pid, ws in b["workspace"]:
+                self.records.append(bionic.workspace_record(self.ctx, helpers, path, pid, names.get(pid, pid), ws))
+                self.stats["workspace_files"] += 1
+        # Server logs write local time without an offset. Use the case time zone when one was
+        # established; otherwise the zone LM Studio itself recorded for its sessions.
+        if self.ctx.tz is None and zones:
+            self.log_tz = LocalTime.from_spec(zones[0], "LM Studio session clientTimeZone")
+            if self.log_tz is None:
+                self.ctx.warn(f"LM Studio sessions record time zone {zones[0]!r}, but this Python has no zone "
+                              "database to resolve it; server-log local times are treated as UTC. "
+                              "Re-run with --tz (for example --tz +08:00) or install the tzdata package.")
+        self.log_tz = self.log_tz or self.ctx.local_tz()
 
     def _collect_pointer(self, path: str):
         try:
@@ -552,24 +606,26 @@ class LMStudioCollector:
             self.stats["log_events"] += 1
             m = ts_re.search(line)
             ts_iso = None
+            ts_origin = None
             if m:
                 ts_str = m.group(1).replace(" ", "T")
                 ts_iso = iso_from_aware_string(ts_str)
-                if not ts_iso:
-                    # Try local time conversion if offset was missing
+                ts_origin = "server log timestamp" if ts_iso else None
+                if not ts_iso and not re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", ts_str):
+                    # No offset in the log: local time, converted with the zone chosen in _collect_bionic
                     try:
-                        # Append UTC if no tz offset was in the match
-                        if not re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", ts_str):
-                            ts_iso = iso_from_aware_string(ts_str + "Z")
-                    except Exception:
-                        pass
+                        tz = self.log_tz or self.ctx.local_tz()
+                        ts_iso = iso(tz.to_utc(datetime.fromisoformat(ts_str)))
+                        ts_origin = f"server log local time converted with {tz.description} ({tz.method})"
+                    except ValueError:
+                        ts_iso = None
 
             content_str, truncated = text(self.ctx, line)
             r = self.ctx.record(
                 "lmstudio", "log_event",
                 provenance="log_only",
                 timestamp_utc=ts_iso,
-                timestamp_origin="server log timestamp" if ts_iso else None,
+                timestamp_origin=ts_origin,
                 sequence=line_no,
                 content=content_str,
                 content_truncated=truncated,
@@ -616,7 +672,10 @@ def collect(ctx) -> list:
     ctx.summary.setdefault("lmstudio", [])
     ctx.summary["lmstudio_source_basis"] = {
         "basis": SOURCE_BASIS,
-        "validation": "source-derived synthetic fixtures",
+        "bionic_basis": bionic.BASIS,
+        "validation": "JSON conversations: synthetic fixtures; bionic SQLite: synthetic fixtures and one "
+                      "user-authorized local installation",
+        "recovery": "bionic chat_entries and sessions via shared SQLite recovery; historical candidates only",
     }
     collector = LMStudioCollector(ctx, found)
     records = collector.collect()
@@ -637,8 +696,11 @@ def link_records(records: list) -> dict:
 
     candidates = 0
     for session_id, group in by_session.items():
-        # Sort by sequence
-        group.sort(key=lambda m: (m.sequence if m.sequence is not None else 0))
+        # Sort by sequence; agent app (bionic) sessions mix recovered and copied entries without a
+        # chain position, so they are ordered by their own timestamps first
+        group.sort(key=lambda m: ((m.timestamp_utc or "", m.sequence if m.sequence is not None else 0)
+                                  if m.extra.get("surface") == "bionic"
+                                  else (m.sequence if m.sequence is not None else 0,)))
         last_user = None
         for m in group:
             if m.role == "user" and m.extra.get("is_selected_version", True):
@@ -653,4 +715,5 @@ def link_records(records: list) -> dict:
         "policy": "native_conversation_relations_and_labelled_candidates",
         "candidate_actions": candidates,
         "confirmed_instruction_links": 0,
+        **bionic.link_tools(records),
     }

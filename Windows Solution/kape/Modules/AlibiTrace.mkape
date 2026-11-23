@@ -13,6 +13,7 @@ Processors:
 # Deploy executable to KAPE\Modules\bin\AlibiTrace\AlibiTrace.exe.
 # Source must be the collection root containing C, D, etc. drive folders.
 # KAPE quotes sourceDirectory and destinationDirectory; do not quote them again.
+# Covers Hermes, Ollama, OpenClaw and LM Studio (including the LM Studio agent app).
 # Review errors.jsonl and summary.json; VM runtime validation is pending.
 # https://github.com/EricZimmerman/KapeFiles/blob/master/Modules/ModuleGuide.guide
 

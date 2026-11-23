@@ -1,6 +1,6 @@
-Description: AlibiTrace LM Studio conversations and configuration presets
+Description: AlibiTrace LM Studio conversations (JSON and agent app SQLite), projects, workspaces and presets
 Author: AlibiTrace
-Version: 1.0
+Version: 1.1
 Id: 1ca51022-3b88-40b9-b912-312ae6dc910c
 RecreateDirectories: true
 Targets:
@@ -16,6 +16,36 @@ Targets:
         Path: C:\Users\%user%\.lmstudio\conversations\
         Recursive: true
         FileMask: '*.json*'
+    -
+        Name: LM Studio agent app default chat database and sidecars
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\.internal\
+        Recursive: false
+        FileMask: 'ng-sessions.sqlite*'
+    -
+        Name: LM Studio agent app project chat databases and sidecars
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\projects\*\.internal\
+        Recursive: false
+        FileMask: 'ng-sessions.sqlite*'
+    -
+        Name: LM Studio agent app project names
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\projects\*\
+        Recursive: false
+        FileMask: 'project.json'
+    -
+        Name: LM Studio agent app project workspaces
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\projects\*\workspace\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio agent app default workspace
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\workspace\
+        Recursive: true
+        FileMask: '*'
     -
         Name: LM Studio legacy conversations
         Category: Applications
@@ -41,6 +71,10 @@ Targets:
         Recursive: true
         FileMask: '*.json*'
 # Scopes LM Studio chat conversation histories, presets and custom root pointer.
+# LM Studio 0.4+ (agent app, internal name "bionic") keeps chats per project in
+# .lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite.
+# The -wal and -shm sidecars are collected with it; deleted rows are recovered from them.
+# Workspaces hold files the agent wrote; they can be large or contain user data.
 # Model weights (*.gguf) and application binaries are intentionally excluded.
 # Conversation contents and system prompts may contain sensitive investigator or user data.
 # Customize path scope for custom data directories pointed by .lmstudio-home-pointer.

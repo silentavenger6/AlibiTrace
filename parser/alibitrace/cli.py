@@ -48,6 +48,10 @@ def _print_summary(summary: dict, out_dir: str) -> None:
         print(f"  lmstudio  {roots_str}: {store.get('conversations', 0)} conversations, "
               f"{store.get('messages', 0)} messages ({store.get('historical_candidate_versions', 0)} historical versions), "
               f"{store.get('presets', 0)} presets, {store.get('log_events', 0)} log events, {store.get('models', 0)} models")
+        for db in store.get("bionic_databases", []):
+            print(f"  lmstudio  {db.get('project')} ({db['path']}): {db.get('sessions', 0)} sessions, "
+                  f"{db.get('messages', 0)} messages, {db.get('tool_calls', 0)} tool calls, "
+                  f"recovered {db.get('recovered_entries', 0)} entries / {db.get('recovered_sessions', 0)} sessions")
     print(f"  provenance  {c['by_provenance']}")
     print(f"  attribution {c['by_attribution']}")
     for cv in summary.get("carving", []):

@@ -67,6 +67,29 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def _attribute_per_home(ctx, records: list) -> tuple[dict, list]:
+    """Run attribution separately for each Hermes home (the longest home path that contains a
+    record's source file). Returns combined statistics and the records, including any log-only
+    tool calls attribution adds."""
+    homes = sorted({h["home"] for h in ctx.summary.get("hermes", []) if h.get("home")}, key=len, reverse=True)
+    groups: dict = {}
+    for r in records:
+        path = r.source_original_path or ""
+        home = next((h for h in homes if path == h or path.startswith(h + "/")), None)
+        groups.setdefault(home, []).append(r)
+    totals: dict = {}
+    out: list = []
+    for home in sorted(groups, key=lambda h: h or ""):
+        group = groups[home]
+        for key, value in attribute(group).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                totals[key] = totals.get(key, 0) + value
+        out += group
+    totals["scope"] = "per Hermes home"
+    totals["homes"] = len([h for h in groups if h])
+    return totals, out
+
+
 def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[list] = None,
         unallocated: Optional[list] = None, show_secrets: bool = False, recover: bool = True,
         carve: bool = True, workspace: Optional[str] = None, keep_workspace: bool = False,
@@ -124,9 +147,14 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             records += carve_all(ctx, records, swap or [], unallocated or [])
 
         assign_ids(records)
+        # One attribution method for Linux (UAC) and Windows (KAPE) evidence: it works on records
+        # alone. It adds log-only tool calls, so the record list is rebuilt from its output.
         if source.os == "windows":
-            from .attribution_conservative import attribute_conservative
-            attribution = attribute_conservative([r for r in records if r.app == "hermes"])
+            # A KAPE collection often holds several users' Hermes homes, whose session ids can
+            # repeat. Attribute each home on its own so one user's prompt never explains another
+            # user's actions.
+            attribution, hermes_records = _attribute_per_home(ctx, [r for r in records if r.app == "hermes"])
+            records = hermes_records + [r for r in records if r.app != "hermes"]
         else:
             hermes_records = [r for r in records if r.app in ("hermes", "system")]
             attribution = attribute(hermes_records)

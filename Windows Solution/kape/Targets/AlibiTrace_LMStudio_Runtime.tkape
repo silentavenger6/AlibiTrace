@@ -1,6 +1,6 @@
 Description: AlibiTrace LM Studio server logs, app logs, and model metadata
 Author: AlibiTrace
-Version: 1.0
+Version: 1.1
 Id: 1b57af49-32c1-4277-910f-2f9d241c4661
 RecreateDirectories: true
 Targets:
@@ -8,6 +8,12 @@ Targets:
         Name: LM Studio server logs
         Category: Applications
         Path: C:\Users\%user%\.lmstudio\server-logs\
+        Recursive: true
+        FileMask: '*'
+    -
+        Name: LM Studio agent app server logs
+        Category: Applications
+        Path: C:\Users\%user%\.lmstudio\apps\bionic\server-logs\
         Recursive: true
         FileMask: '*'
     -

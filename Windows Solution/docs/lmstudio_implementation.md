@@ -19,6 +19,39 @@ Implemented 2026-11-15. Windows is the primary collection target via KAPE.
 | Model metadata | `<root>\models\**\*.json` | Model configuration and architecture; **model weight files (`*.gguf`, `*.bin`, `*.safetensors`) are strictly ignored** |
 | Custom roots | `--lmstudio-home <path>` | Repeatable CLI flag for analyst-specified collected paths |
 
+## LM Studio agent app (0.4+, internal name "bionic")
+
+Added 2026-11-22 (`parser/alibitrace/apps/lmstudio_bionic.py`). Newer LM Studio stores chats in SQLite, one
+database per project, instead of JSON files:
+
+| Artifact | Location | Behavior |
+|---|---|---|
+| Chat database | `.lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite` (+ `-wal`); default project in `.lmstudio\apps\bionic\.internal\` | Read on a working copy; source bytes and hashes preserved |
+| Project name | `projects\<id>\project.json` | Shown as the session's project |
+| Workspace | `projects\<id>\workspace\**`, `apps\bionic\workspace\**` | Inventoried and hashed, not read; who wrote a file is not inferred |
+| Server logs | `.lmstudio\apps\bionic\server-logs\YYYY-MM\*.log` | Local times converted with the case time zone, else the sessions' `clientTimeZone` |
+
+- **Sessions** (`sessions`): title (or a sub-session's `doneTitle`), model (`modelSpecifier`), system prompt
+  (hashed, shown once), working directory and reasoning level. `parent_session_id` links sub-agent sessions to
+  their parent, in both directions.
+- **Chat entries** (`chat_entries`) form a linked list: `previous_id` points back and a session's
+  `committed_head_entry_id` is its newest entry. Entries are assigned to sessions by walking these links (parents
+  first), then by following `redirect` entries (context compaction), then from the heads of recovered earlier
+  versions of a session row. `extra.chain_status` records how each entry was attached.
+- **Message parts**: `text` becomes the message, `reasoning` the thinking, `toolCallRequest` a `tool_call` (file
+  operations come from path parameters) and `toolCallResult` a `tool_result`. Results link to calls by LM
+  Studio's `uniqueToolCallId` within one database and session.
+- **Not typed by the user**: hidden or `preUser` messages, compaction copies (`source.handler = compaction`,
+  `extra.compaction_replay`) and a sub-session's "user" turns (written by the parent agent) are marked
+  `synthetic`, so they do not count as user prompts. The UI hides compaction copies unless asked.
+- **Recovery**: `chat_entries` and `sessions` go through the shared SQLite recovery (WAL frames, stale pages,
+  freelist, freeblocks). A recovered entry that no session reaches is grouped with the entries it is chained to
+  (`chain_status = unlinked_chain`). Recovered rows are historical candidates: LM Studio itself rewrites rows
+  (compaction, forks, temporary sessions), so recovery is not proof that a user deleted anything.
+- **Validation**: synthetic fixtures (`Windows Solution/tests/test_lmstudio_bionic.py`) and one user-authorized
+  local installation (Windows, 2026-11). The schema is not pinned to an LM Studio release; unsupported layouts warn
+  and are skipped. Windows Python lacks the IANA zone database unless `tzdata` is installed; without it, use `--tz`.
+
 ## Identity and Attribution
 
 - **Session identity**: Scoped by physical source path and native conversation identifier (`session_id = sha256(path + "\0" + cid)[:24]`).

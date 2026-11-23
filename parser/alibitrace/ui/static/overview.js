@@ -5,7 +5,7 @@
 function renderOverview(body) {
   const cur = state.cur, sm = cur.summary || {}, idx = cur.idx, c = cur.case;
   const counts = sm.counts || {};
-  const msgs = cur.records.filter(r => r.artifact_type === "message");
+  const msgs = cur.records.filter(r => r.artifact_type === "message" && !isReplay(r));
   const prompts = msgs.filter(r => r.role === "user" && !r.extra?.synthetic).length;
   const replies = msgs.filter(r => r.role === "assistant" && r.content).length;
   const thoughts = msgs.filter(r => thinkingOf(r)).length;
