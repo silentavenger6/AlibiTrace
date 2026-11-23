@@ -115,7 +115,9 @@ def extract_zip(archive: str, dest: str) -> int:
 AGENT_TYPES = ("session", "message", "tool_call", "prompt_history")
 SUPPORTED_TEXT = ("AlibiTrace reads a UAC collection (uac-<host>-<os>-<time>.tar.gz, as UAC wrote it, "
                   "or that archive zipped), KAPE target output (a zip of the folder with the drive "
-                  "folders such as C/), or a copied Hermes, OpenClaw, Ollama or LM Studio data folder.")
+                  "folders such as C/), or a zip of any AI agent's data folder (Hermes, OpenClaw, Ollama and "
+                  "LM Studio have dedicated parsers; any other agent's conversations, tool calls, prompts, "
+                  "memories, logs and settings are found by their content).")
 
 
 def describe_upload(path: str, limit: int = 12) -> str:
@@ -346,6 +348,9 @@ class CaseStore:
 
         options = case.get("options") or {}
         cmd = _parser_command(input_path, out)
+        stem = re.sub(r"(\.tar\.gz|\.tgz|\.tar|\.zip)$", "", case["file"], flags=re.I).strip()
+        if stem:
+            cmd += ["--agent-name", stem]   # names an agent folder that was zipped without its own folder
         if options.get("tz"):
             cmd += ["--tz", options["tz"]]
         if options.get("show_secrets"):

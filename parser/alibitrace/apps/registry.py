@@ -10,8 +10,9 @@ class Discovery:
 
 
 def adapters(selection):
-    from . import hermes, lmstudio, ollama, openclaw
-    registry = {"hermes": hermes, "ollama": ollama, "openclaw": openclaw, "lmstudio": lmstudio}
+    from . import generic, hermes, lmstudio, ollama, openclaw
+    # generic stays last: it reads only what the dedicated parsers did not claim
+    registry = {"hermes": hermes, "ollama": ollama, "openclaw": openclaw, "lmstudio": lmstudio, "generic": generic}
     if selection == "all":
         return list(registry.items())
     if selection not in registry:
@@ -19,7 +20,10 @@ def adapters(selection):
     return [(selection, registry[selection])]
 
 
-def discover(name, module, ctx):
+def discover(name, module, ctx, claimed=()):
+    if name == "generic":
+        ctx.claimed_roots = sorted(set(ctx.claimed_roots) | set(claimed))
+        return module.discover(ctx)
     if name == "hermes":
         roots = module.discover_homes(ctx)
         return Discovery(sorted({p for root in roots for p in ctx.source.walk(root)}),

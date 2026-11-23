@@ -2,7 +2,7 @@
 
 Do you have what it takes to be an alibi?! Never fear, we will trace down every single artifact that's produced by an LLM. We will expose them to the world. We will show them that humans are superior. We are AlibiTrace.
 
-AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw, LM Studio), recovers deleted data, and shows each conversation in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
+AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw, LM Studio, and any other agent's data folder through the generic parser), recovers deleted data, and shows each conversation in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
 
 | Part | What it is | Where it lives |
 |---|---|---|
@@ -246,7 +246,8 @@ Useful options:
 
 | Option | Effect |
 |---|---|
-| `--app hermes\|ollama\|openclaw\|lmstudio\|all` | Which applications to parse (default `all`) |
+| `--app hermes\|ollama\|openclaw\|lmstudio\|generic\|all` | Which applications to parse (default `all`; `generic` reads any other agent's folder) |
+| `--agent-name NAME` | Name for an agent folder whose own name doesn't say which agent it is (the web UI passes the zip's name) |
 | `--tz Europe/London` | Override the evidence host's time zone |
 | `--hermes-home`, `--ollama-home`, `--ollama-desktop`, `--ollama-models`, `--openclaw-home`, `--lmstudio-home` | Point at relocated, already-collected application folders |
 | `--no-recovery` / `--no-carve` | Skip deleted-row recovery / swap and unallocated carving |

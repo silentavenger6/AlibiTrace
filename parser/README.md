@@ -30,6 +30,41 @@ python -m alibitrace schema -o record.schema.json
 python -m pytest                                 # 49 tests, all on synthetic data (python -m unittest discover -s tests also works)
 ```
 
+## Any other agent: the generic parser
+
+Hermes, Ollama, OpenClaw and LM Studio have dedicated parsers. Any other agent's folder (Claude Code,
+Codex CLI, Gemini CLI, aider, Open WebUI, Jan, Goose, a home-made agent and so on) is read by
+`apps/generic.py` without knowing its layout in advance. Zip the agent's data folder and upload it,
+or run `parse` on the folder.
+
+1. **Where:** a plain folder is one agent. If a zip extracts to one dot-folder (`.claude/`), that
+   folder is read, so a zipped `.hermes`, `.ollama`, `.openclaw` or `.lmstudio` folder still goes to its
+   dedicated parser. In UAC and KAPE collections, folders in a user's home, `.config`,
+   `.local/share`, `AppData` or `Library/Application Support` are read when their name is a known agent
+   or a quick probe finds chat data in them. Roots claimed by a dedicated parser are never read twice.
+2. **What:** each file is classified by its content (SQLite header, JSON, JSON Lines, Markdown/text,
+   history, log, config). Model weights, media, archives, code, `node_modules` and browser caches are
+   skipped and counted in the summary.
+3. **How:** `apps/generic_shapes.py` recognises conversation data by its shape anywhere in a value:
+   turns with a role and text (OpenAI, Anthropic content blocks, Gemini parts, OpenAI Responses items,
+   ChatGPT-export id maps, `{"type": "user", "message": {...}}` lines), tool calls and tool results,
+   reasoning, models, times and session ids. That works in files, in SQLite rows and in JSON stored in
+   SQLite cells. Deleted rows of message tables are recovered with `sqlite.recover`. Markdown
+   transcripts (`#### prompt` or `User:`/`Assistant:`), prompt histories, memory and instruction files,
+   logs and (redacted) settings become their own record types. File paths in tool arguments and
+   `apply_patch` patches become `file_operation` records.
+4. **What it learned:** `learned_layout.json` (also `summary.json` → `generic_agents`) lists, for
+   each agent, the file patterns that held evidence (`projects/*/*.jsonl → conversations, JSON Lines
+   transcript …`), how they were read, record counts, and what was skipped and why.
+
+The agent is named from its folder (`.codex` → `codex`, a known list of about 40 agents), otherwise
+from the folder or upload name (`--agent-name`), otherwise `unknown_agent`. Attribution uses turn order
+inside one stored transcript: the first actions after a user message are `user_requested`, and actions
+after a tool result are `autonomous`. Use `--app generic` to run only this parser.
+
+Limits: LevelDB/IndexedDB stores (some Electron apps) and encrypted or binary formats are not read.
+Agents whose chats live inside an editor's extension storage need that folder uploaded directly.
+
 ## Web interface
 
 `python -m alibitrace ui` starts a local server at http://127.0.0.1:8765 and opens it in the browser. Upload a UAC collection (`.tar.gz`, `.tgz`, `.tar` or `.zip`). It's parsed in the background with the same pipeline as `parse`, and then shows:
@@ -52,6 +87,7 @@ The server listens on 127.0.0.1 only, makes no outside requests (no CDNs or web 
 | `alibitrace/schema.py`, `record.schema.json` | **The shared contract.** Change it only in agreement with both sides, and regenerate the JSON Schema. |
 | `alibitrace/inputs/` | Evidence readers addressed by original on-system paths: `uac.py` (Linux), `rawdir.py` (folders and mounted images). The Windows side adds `kape.py` the same way. |
 | `alibitrace/sqlite/` | SQLite file-format engine: records, b-tree pages, overflow chains, WAL generations, freelist, freeblock reconstruction, and classification against the live state. It doesn't depend on any one application. |
+| `alibitrace/apps/generic.py`, `generic_shapes.py` | Any other agent: finds agent folders, classifies files by content, finds conversations by shape, recovers deleted rows, reports the learned layout. |
 | `alibitrace/apps/hermes.py`, `hermes_formats.py` | Hermes Agent: `state.db`, logs, history, memories, config and backups, credentials present, channels, cron/kanban, gateway and install state. |
 | `alibitrace/system/` | Linux installation and execution evidence: shell history, apt/dpkg, systemd units, launchers. |
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |

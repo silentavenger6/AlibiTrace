@@ -43,6 +43,9 @@ def _print_summary(summary: dict, out_dir: str) -> None:
     for store in summary.get("ollama", []):
         print(f"  ollama    {store['root']}: {store.get('records', 0)} records "
               f"({store.get('surface', 'unknown')}, schema {store.get('schema_version')})")
+    for agent in summary.get("generic_agents", []):
+        print(f"  {agent['app']:<9} {agent['root']}: {agent['sessions']} sessions, {agent['messages']} messages, "
+              f"{agent['tool_calls']} tool calls from {agent['files_read']} files (see learned_layout.json)")
     for store in summary.get("lmstudio", []):
         roots_str = ", ".join(store.get("roots", [])) or "default"
         print(f"  lmstudio  {roots_str}: {store.get('conversations', 0)} conversations, "
@@ -80,13 +83,14 @@ def _main(argv: list | None = None) -> int:
     p.add_argument("--show-secrets", action="store_true", help="do not redact credentials in the output")
     p.add_argument("--workspace", help="working directory for evidence copies (default: temporary, deleted)")
     p.add_argument("--keep-workspace", action="store_true")
-    p.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "all"), default="all")
+    p.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "generic", "all"), default="all")
     p.add_argument("--openclaw-home", action="append", default=[], help="original collected OpenClaw state root (repeatable)")
     p.add_argument("--lmstudio-home", action="append", default=[], help="original collected LM Studio root (repeatable)")
     p.add_argument("--ollama-home", action="append", default=[], help="original .ollama root (repeatable)")
     p.add_argument("--ollama-desktop", action="append", default=[], help="original Ollama desktop data directory")
     p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
     p.add_argument("--extract-attachments", action="store_true", help="export bounded desktop attachment copies")
+    p.add_argument("--agent-name", help="label for an agent folder whose name does not say which agent it is")
     p.add_argument("-v", "--verbose", action="store_true")
 
     c = sub.add_parser("carve", help="carve a raw image (swap, unallocated) on its own")
@@ -110,7 +114,7 @@ def _main(argv: list | None = None) -> int:
     scan.add_argument("-o", "--out", required=True)
     scan.add_argument("--input-format", choices=("auto", "kape", "rawdir"), default="auto")
     scan.add_argument("--hermes-home", action="append", default=[])
-    scan.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "all"), default="all")
+    scan.add_argument("--app", choices=("hermes", "ollama", "openclaw", "lmstudio", "generic", "all"), default="all")
     scan.add_argument("--openclaw-home", action="append", default=[])
     scan.add_argument("--lmstudio-home", action="append", default=[])
     scan.add_argument("--ollama-home", action="append", default=[])
@@ -177,7 +181,8 @@ def _main(argv: list | None = None) -> int:
                       input_format=args.input_format, hermes_homes=args.hermes_home, app=args.app,
                       ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
                       ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments,
-                      openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home)
+                      openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home,
+                      agent_name=args.agent_name)
         _print_summary(summary, args.out)
         return 0
 

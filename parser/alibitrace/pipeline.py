@@ -74,7 +74,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         hermes_homes: Optional[list] = None, scan_only: bool = False, app: str = "all",
         ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
         ollama_model_roots: Optional[list] = None, extract_attachments: bool = False,
-        openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None) -> dict:
+        openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None,
+        agent_name: Optional[str] = None) -> dict:
     require_separate_paths(input_path, out_dir, workspace)
     selected = adapters(app)
     started = datetime.now(timezone.utc)
@@ -92,6 +93,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         ctx.lmstudio_homes = [h.replace("\\", "/").rstrip("/") for h in (lmstudio_homes or [])]
         ctx.output_dir = out_dir
         ctx.extract_attachments = extract_attachments
+        ctx.agent_name = agent_name
         if tz:
             ctx.tz = LocalTime.from_spec(tz, "command line")
             ctx.tz_explicit = True
@@ -103,7 +105,12 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
 
         if source.os != "windows":
             system.prepass(ctx)
-        discovered = [(name, module, discover(name, module, ctx)) for name, module in selected]
+        from .apps import generic
+        generic.route_known(ctx)
+        discovered = []
+        for name, module in selected:
+            claimed = [root for _, _, spec in discovered for root in spec.roots]
+            discovered.append((name, module, discover(name, module, ctx, claimed)))
         manifest = inventory(source, [], ctx.warn,
                              paths=sorted({p for _, _, spec in discovered for p in spec.files}),
                              databases=sorted({p for _, _, spec in discovered for p in spec.databases}))
@@ -111,10 +118,11 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
                                     for name, _, spec in discovered}
         records = []
         for name, module, spec in discovered:
-            if not spec.roots:
+            if not spec.roots and (name != "generic" or app == "generic"):
                 # Auto/all mode stays quiet for absent optional apps when another app is found.
                 if app != "all" or not any(s.roots for _, _, s in discovered):
-                    label = "Hermes Agent home" if name == "hermes" else ("LM Studio artifacts" if name == "lmstudio" else f"{name.title()} artifacts")
+                    label = {"hermes": "Hermes Agent home", "lmstudio": "LM Studio artifacts",
+                             "generic": "agent folder with conversation data"}.get(name, f"{name.title()} artifacts")
                     ctx.warn(f"no {label} found in the input; custom paths may need explicit path options")
             if not scan_only:
                 records += module.collect(ctx)
@@ -137,6 +145,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         attribution["openclaw"] = link_openclaw([r for r in records if r.app == "openclaw"])
         from .apps.lmstudio import link_records as link_lmstudio
         attribution["lmstudio"] = link_lmstudio([r for r in records if r.app == "lmstudio"])
+        attribution["generic"] = generic.link_records(records)
         assign_ids(records)
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
@@ -203,6 +212,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             import json
             for warning in ctx.warnings:
                 fh.write(json.dumps({"severity": "warning", "message": warning}) + "\n")
+        if summary.get("generic_agents"):
+            write_json(summary["generic_agents"], os.path.join(out_dir, "learned_layout.json"))
         write_json(summary, os.path.join(out_dir, "summary.json"))
         write_readme(summary, os.path.join(out_dir, "README.md"))
         return summary

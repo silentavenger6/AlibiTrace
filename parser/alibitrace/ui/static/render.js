@@ -127,9 +127,21 @@ function sessionTitleEl(s, tag = "strong") {
   return h(tag, { class: "derived-title", title: `No title was stored for this session; showing its ${basis}` },
     h("em", null, text), " ", h("span", { class: "badge outline tiny-badge" }, basis));
 }
-const APP_NAMES = { hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama", lmstudio: "LM Studio" };
+const APP_NAMES = {
+  hermes: "Hermes", openclaw: "OpenClaw", ollama: "Ollama", lmstudio: "LM Studio",
+  claude_code: "Claude Code", claude_desktop: "Claude Desktop", codex: "Codex CLI", gemini_cli: "Gemini CLI",
+  qwen_code: "Qwen Code", open_webui: "Open WebUI", anythingllm: "AnythingLLM", gpt4all: "GPT4All",
+  openhands: "OpenHands", roo_code: "Roo Code", open_interpreter: "Open Interpreter", librechat: "LibreChat",
+  sillytavern: "SillyTavern", text_generation_webui: "Text Generation WebUI", autogpt: "AutoGPT",
+  agent_zero: "Agent Zero", localai: "LocalAI", privategpt: "PrivateGPT", crewai: "CrewAI", opencode: "OpenCode",
+  unknown_agent: "Unrecognised agent",
+};
+// Agents read by the generic parser are named after their folder ("my_agent" -> "My agent").
 function appName(app) {
-  return APP_NAMES[app] || (app ? app.charAt(0).toUpperCase() + app.slice(1) : "");
+  if (APP_NAMES[app]) return APP_NAMES[app];
+  if (!app) return "";
+  const words = app.replace(/_generic$/, "").replace(/[_-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 // "OpenClaw · coordinator": the application, then its agent or profile where one is recorded.
 function agentLabel(r, s) {

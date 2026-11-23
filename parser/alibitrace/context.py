@@ -35,6 +35,8 @@ class ParseContext:
     lmstudio_homes: list = field(default_factory=list)
     output_dir: Optional[str] = None
     extract_attachments: bool = False
+    claimed_roots: list = field(default_factory=list)   # roots owned by a dedicated parser
+    agent_name: Optional[str] = None                     # label hint for an unrecognised agent folder
 
     def warn(self, message: str) -> None:
         log.warning(message)
