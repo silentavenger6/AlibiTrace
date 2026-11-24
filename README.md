@@ -43,8 +43,9 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
    ![KAPE Targets folder](docs/images/image-1.png)
 4. As Administrator, from the KAPE folder:
    ```powershell
-   .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime --tflush
+   .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime,AlibiTrace_FileSystem --tflush
    ```
+   `AlibiTrace_FileSystem` adds `$MFT` and `$J`, so the UI can check the agent's file writes against the file system. Turn them into CSV with MFTECmd before zipping (see [Windows Solution/README.md](Windows%20Solution/README.md#file-check-agent-file-writes-against-ntfs)); without them the file check shows "Not checked".
 5. Zip the contents of `E:\Evidence\Collection` from inside the folder, so the drive folders (`C\`) sit at the top of the zip and there is no nested folder.
 
    ![Zipped collection](docs/images/image-3.png)

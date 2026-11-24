@@ -91,6 +91,9 @@ def _main(argv: list | None = None) -> int:
     p.add_argument("--ollama-desktop", action="append", default=[], help="original Ollama desktop data directory")
     p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
     p.add_argument("--extract-attachments", action="store_true", help="export bounded desktop attachment copies")
+    p.add_argument("--fs-evidence", action="append", default=[],
+                   help="folder holding MFTECmd CSV output of $MFT and $J for the Windows file check (repeatable); "
+                        "the collection itself and KAPE's <mdest>/FileSystem are searched too")
     p.add_argument("-v", "--verbose", action="store_true")
 
     c = sub.add_parser("carve", help="carve a raw image (swap, unallocated) on its own")
@@ -181,7 +184,8 @@ def _main(argv: list | None = None) -> int:
                       input_format=args.input_format, hermes_homes=args.hermes_home, app=args.app,
                       ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
                       ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments,
-                      openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home)
+                      openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home,
+                      fs_evidence=args.fs_evidence)
         _print_summary(summary, args.out)
         return 0
 

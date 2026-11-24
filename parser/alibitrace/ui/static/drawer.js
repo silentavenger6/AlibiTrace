@@ -74,6 +74,14 @@ function openDrawer(r, push = false, back = false) {
       ["Changed (metadata)", ft.ctime ? fmtTs(ft.ctime) : null],
       ["Accessed", ft.atime ? fmtTs(ft.atime) : null],
       ["Call ran", e.call_window_utc ? `${fmtTs(e.call_window_utc[0])} \u2013 ${fmtTs(e.call_window_utc[1], false)}` : null],
+      ["Change journal ($J)", e.journal ? (e.journal.starts_utc
+        ? `${e.journal.covered ? "covers this action" : "does not reach back to this action"} (${fmtTs(e.journal.starts_utc)} \u2013 ${fmtTs(e.journal.ends_utc)})`
+        : "no $J for this volume; $MFT times only") : null],
+      ["$J during the call", e.journal?.during?.length ? h("ul", { class: "files" }, e.journal.during.map(d =>
+        h("li", null, `${fmtTs(d.time_utc, false)} ${d.kind} (${(d.reasons || []).join(", ")})`))) : null],
+      ["Created ($FILE_NAME)", e.file_times_exact?.fn_crtime ? fmtTs(e.file_times_exact.fn_crtime) : null],
+      ["Timestamp warnings", (e.timestamp_flags || []).length ? e.timestamp_flags.map(x => ({ si_before_fn: "$STANDARD_INFORMATION created before $FILE_NAME created (possible timestomping)", usec_zeros: "zero sub-second timestamps" })[x] || x).join("; ") : null],
+      ["Deleted $MFT entry", e.mft_deleted_entry ? `created ${fmtTs(e.mft_deleted_entry.crtime)}, last modified ${fmtTs(e.mft_deleted_entry.mtime)}` : null],
       ["Files in this group", e.group_count ? h("ul", { class: "files" }, (e.group_sample || []).map(p => h("li", null, p)),
         e.group_count > (e.group_sample || []).length ? h("li", { class: "faint" }, `\u2026 and ${fmtN(e.group_count - e.group_sample.length)} more`) : null) : null],
       ["Note", r.notes || null],

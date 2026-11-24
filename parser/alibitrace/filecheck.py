@@ -35,6 +35,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
+from . import ntfs as _ntfs
 from .schema import Record
 from .timeutil import epoch_to_iso
 
@@ -110,6 +111,82 @@ def is_noise(path: str) -> bool:
     return bool(AGENT_STATE_RE.search(path))
 
 
+# ---------------------------------------------------------------- Windows paths (KAPE + MFTECmd)
+_WIN_HOME = re.compile(r"^([A-Za-z]:/Users/[^/]+)(?:/|$)", re.I)
+_WIN_ABS = re.compile(r"^[A-Za-z]:/")
+_GITBASH_DRIVE = re.compile(r"^/(?:mnt/)?([A-Za-z])(?:/|$)")
+_WIN_HOME_VARS = re.compile(r"%USERPROFILE%|\$env:USERPROFILE(?![A-Za-z0-9_])|\$\{env:USERPROFILE\}|\$\{HOME\}|\$HOME(?![A-Za-z0-9_])", re.I)
+# Keys are case-folded 'c:/...' paths; only the time-window detection uses this filter.
+WIN_NOISE_PREFIXES = ("windows/", "programdata/microsoft/", "$extend/", "system volume information/",
+                      "$logfile", "$mft", "pagefile.sys", "swapfile.sys", "hiberfil.sys")
+WIN_NOISE_PARTS = ("/appdata/local/temp/", "/appdata/local/microsoft/", "/appdata/roaming/microsoft/",
+                   "/appdata/local/packages/", "/appdata/locallow/", "/appdata/local/google/",
+                   "/appdata/local/mozilla/", "/appdata/roaming/mozilla/", "/appdata/local/d3dscache/",
+                   "/appdata/local/crashdumps/", "/appdata/local/connecteddevicesplatform/",
+                   "/__pycache__/", "/node_modules/.cache/", "/.cache/")
+WIN_AGENT_STATE_RE = re.compile(
+    r"/(?:\.hermes|appdata/local/hermes[^/]*|\.openclaw)(?:/profiles/[^/]+)?/(?:state\.db(?:-wal|-shm|-journal)?|"
+    r"logs/|sessions/|cache/|state/|cron/ticker|gateway_state\.json|gateway\.lock|gateway\.pid|\.hermes_history|"
+    r"\.skills_prompt_snapshot\.json|[^/]*\.lock$|auth\.json$|kanban\.db|models_dev_cache|spawn-ledger\.json)")
+
+
+def home_of_windows(path: Optional[str]) -> Optional[str]:
+    """C:/Users/bob/AppData/Local/hermes/state.db -> C:/Users/bob."""
+    m = _WIN_HOME.match((path or "").replace("\\", "/"))
+    return m.group(1) if m else None
+
+
+def resolve_windows(raw: str, home: Optional[str], cwd: Optional[str]) -> tuple[Optional[str], str]:
+    """(absolute 'C:/dir/file' or None, how it was resolved) for a path written on Windows.
+
+    Accepts C:\\x, C:/x, doubled backslashes from re-escaped JSON, Git Bash /c/x and WSL /mnt/c/x,
+    ~ and %USERPROFILE% / $env:USERPROFILE / $HOME, and relative paths against the working directory."""
+    p = raw.strip().strip("'\"").strip()
+    if not p:
+        return None, "empty"
+    if p.startswith(("\\\\", "//")) and not re.match(r"^[\\/]{2,}[A-Za-z]:", p):
+        return None, "network (UNC) path"
+    if any(c in p for c in "*?"):
+        return None, "contains a wildcard"
+    how = None
+    if _WIN_HOME_VARS.search(p):
+        if not home:
+            return None, "home directory unknown"
+        p, how = _WIN_HOME_VARS.sub("~", p, count=1), "expanded the home variable"
+    if "%" in p or re.search(r"\$(?:env:|\{|[A-Za-z_])", p) or "`" in p or "$(" in p:
+        return None, "contains an environment variable"
+    p = re.sub(r"/{2,}", "/", p.replace("\\", "/"))
+    if p == "~" or p.startswith("~/"):
+        if not home:
+            return None, "home directory unknown"
+        p, how = home + p[1:], how or "expanded ~"
+    elif p.startswith("~"):
+        return None, "another user's ~ is not expanded"
+    m = _GITBASH_DRIVE.match(p)
+    if m:
+        p, how = f"{m.group(1).upper()}:/" + p[m.end():], "Git Bash / WSL drive path"
+    if _WIN_ABS.match(p):
+        return p[0].upper() + posixpath.normpath(p)[1:], how or "absolute"
+    if p.startswith("/"):
+        return None, "POSIX path with no Windows drive"
+    if re.match(r"^[A-Za-z]:(?!/)", p):
+        return None, "drive-relative path"
+    base, _ = resolve_windows(cwd, home, None) if cwd else (None, "")
+    if base:
+        return posixpath.normpath(posixpath.join(base, p)), "relative to the working directory"
+    return None, "relative path and the working directory is unknown"
+
+
+def is_noise_windows(key: str) -> bool:
+    k = key.casefold()
+    rest = k[3:] if _WIN_ABS.match(k) else k
+    if rest.startswith(WIN_NOISE_PREFIXES):
+        return True
+    if any(part in k + "/" for part in WIN_NOISE_PARTS):
+        return True
+    return bool(WIN_AGENT_STATE_RE.search(k))
+
+
 # ---------------------------------------------------------------- shell parsing
 _REDIR = {">", ">>", "&>", "&>>", ">|"}
 _SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&"}
@@ -138,8 +215,9 @@ def _options_and_args(args: list) -> tuple[list, list]:
     return opts, rest
 
 
-def parse_shell(cmd: str, depth: int = 0) -> list:
-    """[(raw_path, operation, cwd_change_or_None)] in command order; cd is returned as ('', 'cd', dir)."""
+def parse_shell(cmd: str, depth: int = 0, ops_fn=None) -> list:
+    """[(raw_path, operation, cwd_change_or_None)] in command order; cd is returned as ('', 'cd', dir).
+    OPS_FN replaces the per-command parser (the Windows one adds PowerShell and cmd)."""
     toks = _tokens(cmd)
     if toks is None:  # unbalanced quotes: redirections only, by regex
         return [(m.group(2), "append" if m.group(1).endswith(">>") else "write", None)
@@ -149,7 +227,7 @@ def parse_shell(cmd: str, depth: int = 0) -> list:
 
     def flush():
         if words:
-            out.extend(_command_ops(words, depth))
+            out.extend((ops_fn or _command_ops)(words, depth))
             words.clear()
 
     i = 0
@@ -354,6 +432,125 @@ def parse_tool_args(args: dict) -> tuple[list, Optional[str]]:
     return ops, cwd
 
 
+# ---------------------------------------------------------------- Windows command parsing
+# Hermes on Windows runs commands through Git Bash (["bash", "-lc", "..."]); PowerShell and cmd
+# commands are recognised too. Backslashes are path separators there, so they become "/" before
+# the POSIX tokenizer runs (PowerShell escapes with `, cmd with ^).
+_SHELLS = {"bash", "sh", "zsh", "dash"}
+_PS_OPS = {"set-content": "write", "sc": "write", "out-file": "write", "add-content": "append", "ac": "append",
+           "new-item": "create", "ni": "create", "remove-item": "delete", "ri": "delete", "del": "delete",
+           "erase": "delete", "rd": "delete", "copy-item": "copy", "copy": "copy", "cpi": "copy",
+           "move-item": "move", "move": "move", "mi": "move", "rename-item": "rename", "ren": "rename",
+           "rni": "rename", "md": "mkdir", "invoke-webrequest": "download", "iwr": "download",
+           "expand-archive": "extract", "start-bitstransfer": "download"}
+_PS_PATH_PARAMS = {"-path": "path", "-literalpath": "path", "-filepath": "path", "-destination": "dest",
+                   "-outfile": "dest", "-destinationpath": "dest", "-newname": "newname", "-name": "name",
+                   "-source": "path"}
+_PS_VALUE_PARAMS = {"-value", "-encoding", "-itemtype", "-type", "-uri", "-inputobject", "-filter", "-include",
+                    "-exclude", "-credential", "-method", "-body", "-headers", "-width", "-stream"}
+
+
+def _win_command_ops(words: list, depth: int) -> list:
+    prog = posixpath.basename(words[0]).lower()
+    prog = prog[:-4] if prog.endswith(".exe") else prog
+    rest = words[1:]
+    if prog in _SHELLS and depth < 3:
+        opts, args = _options_and_args(rest)
+        if args and any(o.startswith("-") and not o.startswith("--") and "c" in o[1:] for o in opts):
+            return parse_windows_shell(args[0], depth + 1)  # bash -c / -lc "..."
+    if prog in ("powershell", "pwsh") and depth < 3:
+        for j, w in enumerate(rest):
+            if w.lower() in ("-command", "-c") and j + 1 < len(rest):
+                return parse_windows_shell(" ".join(rest[j + 1:]), depth + 1)
+        return []
+    if prog == "cmd" and depth < 3:
+        for j, w in enumerate(rest):
+            if w.lower() in ("/c", "/k") and j + 1 < len(rest):
+                return parse_windows_shell(" ".join(rest[j + 1:]), depth + 1)
+        return []
+    op = _PS_OPS.get(prog)
+    if op is None:
+        return _command_ops(words, depth)
+    named, positional, j = {}, [], 0
+    lowered = [w.lower() for w in rest]
+    if prog in ("md", "rd", "del", "erase", "copy", "move", "ren"):  # cmd switches are /x
+        rest = [w for w in rest if not re.match(r"^/[A-Za-z?]$", w)]
+        lowered = [w.lower() for w in rest]
+    while j < len(rest):
+        w, lw = rest[j], lowered[j]
+        name, _, inline = lw.partition(":")
+        if name in _PS_PATH_PARAMS:
+            value = rest[j][len(name) + 1:] if inline else (rest[j + 1] if j + 1 < len(rest) else None)
+            if value:
+                named.setdefault(_PS_PATH_PARAMS[name], value)
+            j += 1 if inline else 2
+        elif name in _PS_VALUE_PARAMS:
+            j += 1 if inline else 2
+        elif w.startswith("-") and len(w) > 1:
+            j += 1  # a switch such as -Force or -Recurse
+        else:
+            positional.append(w)
+            j += 1
+    src = named.get("path") or (positional[0] if positional else None)
+    if op in ("write", "append", "delete", "mkdir"):
+        return [(src, op, None)] if src else []
+    if op == "create":
+        if not src:
+            return []
+        if named.get("name"):
+            src = src.rstrip("/") + "/" + named["name"]
+        kind = next((rest[k + 1].lower() for k, lw in enumerate(lowered)
+                     if lw in ("-itemtype", "-type") and k + 1 < len(rest)), "")
+        return [(src, "mkdir" if kind.startswith("dir") else "create", None)]
+    if op in ("copy", "move"):
+        dest = named.get("dest") or (positional[1] if len(positional) > 1 else None)
+        out = [(dest, op, None)] if dest else []
+        return ([(src, "delete", None)] + out) if op == "move" and src else out
+    if op == "rename":
+        new = named.get("newname") or (positional[1] if len(positional) > 1 else None)
+        if not src or not new:
+            return []
+        dest = new if "/" in new else posixpath.join(posixpath.dirname(src.replace("\\", "/")) or ".", new)
+        return [(src, "delete", None), (dest, "move", None)]
+    if op in ("download", "extract"):
+        dest = named.get("dest")
+        return [(dest, "write", None)] if dest else []
+    return []
+
+
+def parse_windows_shell(cmd: str, depth: int = 0) -> list:
+    return parse_shell(cmd.replace("\\", "/"), depth, ops_fn=_win_command_ops)
+
+
+def parse_tool_args_windows(args: dict) -> tuple[list, Optional[str]]:
+    """parse_tool_args for a Windows host: argv lists are joined as one command, not split on ';'."""
+    cwd = next((args[k] for k in CWD_ARG_KEYS if isinstance(args.get(k), str) and args.get(k)), None)
+    ops: list = []
+    for k in SHELL_ARG_KEYS:
+        v = args.get(k)
+        if isinstance(v, list) and all(isinstance(x, str) for x in v) and v:
+            v = shlex.join(x.replace("\\", "/") for x in v)
+        if isinstance(v, str) and v:
+            ops.extend(parse_windows_shell(v))
+    for k in CODE_ARG_KEYS:
+        v = args.get(k)
+        if isinstance(v, str) and v:
+            ops.extend(parse_python(v))
+    return ops, cwd
+
+
+class _Platform:
+    """Path rules of the evidence host: lookup key, resolution, noise and command parsing."""
+
+    def __init__(self, windows: bool):
+        self.windows = windows
+        self.resolve = resolve_windows if windows else resolve
+        self.home = home_of_windows if windows else home_of
+        self.is_noise = is_noise_windows if windows else is_noise
+        self.parse = parse_tool_args_windows if windows else parse_tool_args
+        self.key = (lambda p: p.casefold()) if windows else (lambda p: p)
+
+
 # ---------------------------------------------------------------- bodyfile index
 class BodyfileIndex:
     def __init__(self, bodyfile: dict):
@@ -373,6 +570,11 @@ class BodyfileIndex:
     def changed_between(self, a: int, b: int) -> set:
         lo, hi = bisect.bisect_left(self.keys, a), bisect.bisect_right(self.keys, b)
         return {p for _, p in self.changes[lo:hi]}
+
+    def add_changes(self, pairs) -> None:
+        """More (time, path) changes, e.g. from the NTFS $J, for the time-window detection."""
+        self.changes = sorted(self.changes + [(int(t), p) for t, p in pairs])
+        self.keys = [t for t, _ in self.changes]
 
 
 def _epoch(ts: Optional[str]) -> Optional[float]:
@@ -424,11 +626,17 @@ def collapse(paths: list, limit: int) -> list:
 
 
 # ---------------------------------------------------------------- main entry
-def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str]) -> dict:
-    """Annotate and add file_operation records in place; returns summary statistics."""
+def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str], ntfs_loader=None) -> dict:
+    """Annotate and add file_operation records in place; returns summary statistics.
+
+    On Windows the bodyfile's place is taken by NTFS evidence: NTFS_LOADER(wanted_keys, call_windows,
+    is_noise) returns an ntfs.NtfsEvidence (or None when the collection has no MFTECmd CSVs). It is
+    called once the paths and run times of every call are known, so only those are kept."""
     has_bf = bool(bodyfile)
     index = BodyfileIndex(bodyfile) if has_bf else None
     posix = (os_name or "").lower() != "windows"
+    plat = _Platform(windows=not posix)
+    ntfs = None
     stats = defaultdict(int)
     stats["bodyfile_entries"] = len(bodyfile or {})
 
@@ -457,7 +665,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
         return (int(start) - WINDOW_BEFORE_S, int(end) + WINDOW_AFTER_S), note
 
     def context(call: Record):
-        home = home_of(call.source_original_path)
+        home = plat.home(call.source_original_path)
         sess = sessions.get((call.app, call.session_id))
         cwd = (sess.extra.get("cwd") if sess is not None else None) or None
         return home, cwd
@@ -466,26 +674,35 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
         f.extra.setdefault("path", raw)
         if not has_bf:
             f.extra["on_disk"] = "not_checked"
-            f.extra["on_disk_reason"] = ("Windows collections have no bodyfile" if not posix
-                                         else "no bodyfile in this collection")
+            f.extra["on_disk_reason"] = ("Windows collections need MFTECmd CSV output of $MFT and $J; none was found"
+                                         if not posix else "no bodyfile in this collection")
             stats["not_checked"] += 1
             return
-        path, how = resolve(raw, home, cwd) if posix else (None, "not a POSIX path")
+        path, how = plat.resolve(raw, home, cwd)
         if path is None:
             f.extra["on_disk"] = "not_checked"
             f.extra["on_disk_reason"] = f"path not resolved: {how}"
             stats["not_checked"] += 1
             return
+        entry = index.by_path.get(plat.key(path))
+        if ntfs is not None:
+            path = (entry or {}).get("display") or ntfs.display.get(plat.key(path)) or path
         if path != raw:
             f.extra["resolved_path"] = path
             f.extra["path_resolution"] = how
-        entry = index.by_path.get(path)
         if entry is None:
             f.extra["on_disk"] = "not_found"
+            gone = ntfs.deleted.get(plat.key(path)) if ntfs is not None else None
+            if gone:
+                f.extra["mft_deleted_entry"] = _times(gone)
             stats["not_found"] += 1
             return
         f.extra["on_disk"] = "present"
         f.extra["file_times"] = _times(entry)
+        if entry.get("flags"):
+            f.extra["timestamp_flags"] = list(entry["flags"])
+        if entry.get("times_exact"):
+            f.extra["file_times_exact"] = dict(entry["times_exact"])
         if entry.get("size") is not None:
             f.extra["file_size"] = entry["size"]
         f.extra["changed_during_call"] = _in_window(entry, window)
@@ -496,12 +713,63 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
         if r.artifact_type == "tool_call" and r.tool_call_id:
             calls[(r.app, r.session_id, r.tool_call_id)] = r
 
+    def is_shell(call: Record) -> bool:
+        name = (call.tool_name or "").lower()
+        return name in SHELL_TOOLS or name in CODE_TOOLS
+
+    def call_args(call: Record) -> dict:
+        try:
+            args = json.loads(call.tool_args) if call.tool_args else {}
+        except (ValueError, TypeError):
+            args = {}
+        return args if isinstance(args, dict) else {}
+
+    # Windows: load only the NTFS evidence the calls below can use (their paths and run times).
+    if not posix and ntfs_loader is not None:
+        wanted, ranges = set(), []
+        for c in calls.values():
+            w, _ = window_for(c)
+            if w:
+                ranges.append(w)
+        for f in records:
+            if f.artifact_type != "file_operation":
+                continue
+            c = calls.get((f.app, f.session_id, f.tool_call_id))
+            home, cwd = context(c) if c is not None else (plat.home(f.source_original_path), None)
+            p, _ = plat.resolve(f.extra.get("path") or f.content or "", home, cwd)
+            if p:
+                wanted.add(plat.key(p))
+        for c in calls.values():
+            if not is_shell(c):
+                continue
+            home, cwd = context(c)
+            ops, arg_cwd = plat.parse(call_args(c))
+            cur = arg_cwd or cwd
+            for raw, op, cd in ops:
+                p, _ = plat.resolve(cd if op == "cd" else raw, home, cur)
+                if op == "cd":
+                    cur = p or cur
+                elif p:
+                    wanted.add(plat.key(p))
+        ntfs = ntfs_loader(wanted, ranges, plat.is_noise) or None
+        if ntfs is not None:
+            bodyfile, has_bf = ntfs.entries, True
+            index = BodyfileIndex(bodyfile)
+            index.add_changes((t, k) for k, evs in ntfs.journal.items() for t, reasons in evs
+                              if _ntfs.WRITE_REASONS.intersection(reasons))
+            stats["bodyfile_entries"] = 0
+            stats["mft_entries_kept"] = len(bodyfile)
+            stats["journal_paths_kept"] = len(ntfs.journal)
+
+    def shown(key: str) -> str:
+        return ntfs.display.get(key, key) if ntfs is not None else key
+
     # 1 + 3: existing file_operation records (file tools)
     for f in records:
         if f.artifact_type != "file_operation" or "on_disk" in f.extra:
             continue
         call = calls.get((f.app, f.session_id, f.tool_call_id))
-        home, cwd = context(call) if call is not None else (home_of(f.source_original_path), None)
+        home, cwd = context(call) if call is not None else (plat.home(f.source_original_path), None)
         window = window_for(call)[0] if call is not None else None
         raw = f.extra.get("path") or f.content or ""
         f.extra.setdefault("detection", ["tool_arguments"])
@@ -537,7 +805,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
         if not isinstance(args, dict):
             args = {}
         home, cwd = context(call)
-        ops, arg_cwd = parse_tool_args(args) if posix else ([], None)
+        ops, arg_cwd = plat.parse(args)
         cwd = arg_cwd or cwd
         window, wnote = window_for(call) if has_bf else (None, None)
 
@@ -545,18 +813,18 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
         cur = cwd
         for raw, op, cd in ops:
             if op == "cd":
-                p, _ = resolve(cd, home, cur)
+                p, _ = plat.resolve(cd, home, cur)
                 cur = p or cur
                 continue
-            p, how = resolve(raw, home, cur)
-            k = p or raw
+            p, how = plat.resolve(raw, home, cur)
+            k = plat.key(p) if p else raw
             info = found.setdefault(k, {"raw": raw, "ops": [], "detection": set(), "cwd": cur})
             if op not in info["ops"]:
                 info["ops"].append(op)
             info["detection"].add("command")
 
         if window and index is not None:
-            hits = {p for p in index.changed_between(*window) if not is_noise(p)}
+            hits = {p for p in index.changed_between(*window) if not plat.is_noise(p)}
             # a new directory whose files also changed adds nothing on its own
             ancestors = set()
             for p in hits:
@@ -573,10 +841,10 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
                     loose.append(p)
             for entry, members in collapse(loose, MAX_WINDOW_ENTRIES):
                 if members:
-                    found[entry + "/"] = {"raw": entry, "ops": ["changed"], "detection": {"time_window"},
-                                          "group": members, "cwd": cur}
+                    found[entry + "/"] = {"raw": shown(entry), "ops": ["changed"], "detection": {"time_window"},
+                                          "group": [shown(m) for m in members], "cwd": cur}
                 else:
-                    found[entry] = {"raw": entry, "ops": ["changed"], "detection": {"time_window"}, "cwd": cur}
+                    found[entry] = {"raw": shown(entry), "ops": ["changed"], "detection": {"time_window"}, "cwd": cur}
 
         shared = bool(window) and max(window_owners.get(s, 0) for s in range(window[0], window[1] + 1)) > 1
         emitted = 0
@@ -624,11 +892,13 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str])
                 stats["detected_by_both"] += 1
     records.extend(new)
     stats["file_operations_added"] = len(new)
-    _verdicts(records, calls, window_for, index, stats)
+    _verdicts(records, calls, window_for, index, stats, plat)
+    if ntfs is not None:
+        _journal_verdicts(records, calls, window_for, ntfs, plat, stats)
     return dict(stats)
 
 
-def _verdicts(records: list, calls: dict, window_for, index, stats) -> None:
+def _verdicts(records: list, calls: dict, window_for, index, stats, plat=None) -> None:
     """One verdict per file record, and the later changes to the same file with the recorded
     action (if any) whose run explains each of them."""
     ops = [f for f in records if f.artifact_type == "file_operation"]
@@ -639,11 +909,12 @@ def _verdicts(records: list, calls: dict, window_for, index, stats) -> None:
         windows[id(f)] = w
         if w:
             f.extra["call_window_utc"] = [epoch_to_iso(w[0] + WINDOW_BEFORE_S), epoch_to_iso(w[1] - WINDOW_AFTER_S)]
+    key = plat.key if plat is not None else (lambda p: p)
     by_path = defaultdict(list)
     for f in ops:
         p = f.extra.get("resolved_path") or f.extra.get("path") or f.content
         if p and f.extra.get("on_disk") == "present":
-            by_path[p].append(f)
+            by_path[key(p)].append(f)
 
     def explain(f, path, t):
         """The latest other recorded action on PATH whose run contains time T."""
@@ -669,7 +940,7 @@ def _verdicts(records: list, calls: dict, window_for, index, stats) -> None:
         e = f.extra
         op = e.get("operation") or "access"
         status = e.get("on_disk")
-        path = e.get("resolved_path") or e.get("path") or f.content
+        path = key(e.get("resolved_path") or e.get("path") or f.content or "")
         entry = index.by_path.get(path) if (index is not None and status == "present") else None
         w = windows.get(id(f))
         if status == "not_checked" or status is None:
@@ -704,3 +975,116 @@ def _verdicts(records: list, calls: dict, window_for, index, stats) -> None:
             e["size_mismatch"] = True
         e["disk_verdict"] = v
         stats[f"verdict_{v}"] += 1
+
+
+# ---------------------------------------------------------------- Windows: the NTFS change journal
+JOURNAL_GAP_S = 2        # $J writes several records per change; records this close together are one change
+MAX_JOURNAL_EVENTS = 12  # later changes listed per file record
+
+
+def _journal_changes(events: list) -> list:
+    """Group raw $J records [(epoch, reasons)] into changes [{start, end, reasons}]."""
+    out: list = []
+    for t, reasons in events:
+        rs = set(reasons)
+        if not _ntfs.CHANGE_REASONS & rs:
+            if out and t - out[-1]["end"] <= JOURNAL_GAP_S:
+                out[-1]["end"] = t  # a Close or attribute record that ends the change
+            continue
+        if out and t - out[-1]["end"] <= JOURNAL_GAP_S and not (out[-1]["reasons"] & _ntfs.DELETE_REASONS):
+            out[-1]["end"] = t
+            out[-1]["reasons"] |= rs
+        else:
+            out.append({"start": t, "end": t, "reasons": rs})
+    return out
+
+
+def _change_kind(reasons: set) -> str:
+    if reasons & _ntfs.DELETE_REASONS:
+        return "deleted"
+    if reasons & _ntfs.RENAME_OLD:
+        return "renamed"      # moved or renamed away from this path
+    if reasons & _ntfs.CREATE_REASONS:
+        return "replaced"     # created (again) at this path
+    if reasons & _ntfs.RENAME_NEW:
+        return "moved_in"     # another file renamed onto this path
+    return "modified"
+
+
+def _journal_verdicts(records: list, calls: dict, window_for, ntfs, plat, stats) -> None:
+    """Refine the snapshot verdicts with the $J history of each path.
+
+    The $MFT, like a bodyfile, only holds a file's latest times, so a file changed again after
+    the agent wrote it can only be 'changed later'. The $J keeps each change: a write inside the
+    call's run is confirmed even when later changes follow, and when the journal reaches back
+    before the call and shows nothing during it, the call did not change the file."""
+    ops = [f for f in records if f.artifact_type == "file_operation"]
+    windows, by_key = {}, defaultdict(list)
+    for f in ops:
+        call = calls.get((f.app, f.session_id, f.tool_call_id))
+        w = window_for(call)[0] if call is not None else None
+        windows[id(f)] = w
+        p = f.extra.get("resolved_path") or f.extra.get("path") or f.content
+        if p and w:
+            by_key[plat.key(p)].append(f)
+
+    def explain(f, key, t):
+        hits = [g for g in by_key.get(key, []) if g is not f and windows[id(g)][0] <= t <= windows[id(g)][1]]
+        if not hits:
+            return None
+        g = max(hits, key=lambda g: windows[id(g)][0])
+        return {"session_id": g.session_id, "tool_call_id": g.tool_call_id, "tool_name": g.tool_name,
+                "timestamp_utc": g.timestamp_utc, "operation": g.extra.get("operation")}
+
+    for f in ops:
+        e = f.extra
+        w = windows.get(id(f))
+        if e.get("on_disk") not in ("present", "not_found") or e.get("group_count") or not w:
+            continue
+        path = e.get("resolved_path") or e.get("path") or f.content
+        key = plat.key(path)
+        cov = ntfs.drive_coverage(key)
+        covered = bool(cov and cov[0] <= w[0] + WINDOW_BEFORE_S and cov[1] >= w[1] - WINDOW_AFTER_S)
+        changes = _journal_changes(ntfs.journal.get(key, []))
+        during = [c for c in changes if c["start"] <= w[1] and c["end"] >= w[0]]
+        after = [c for c in changes if c["start"] > w[1]]
+        j = {"covered": covered,
+             "starts_utc": _ntfs.iso(cov[0]) if cov else None, "ends_utc": _ntfs.iso(cov[1]) if cov else None,
+             "during": [{"time_utc": _ntfs.iso(c["start"]), "kind": _change_kind(c["reasons"]),
+                         "reasons": sorted(c["reasons"])} for c in during]}
+        op = e.get("operation") or "access"
+        old = v = e.get("disk_verdict")
+        reasons_during = set().union(*(c["reasons"] for c in during)) if during else set()
+        if op in WRITE_OPS:
+            if reasons_during & _ntfs.WRITE_REASONS:
+                v, j["confirms"] = "confirmed", True
+            elif covered and v in ("confirmed", "changed_later"):
+                if v == "confirmed":
+                    e["journal_disagrees"] = True  # times fall in the run but the journal saw no write
+                else:
+                    v = "not_changed"
+        elif op == "delete":
+            if reasons_during & (_ntfs.DELETE_REASONS | _ntfs.RENAME_OLD):
+                v, j["confirms"] = "deleted", True
+            elif covered and v == "deleted":
+                j["confirms"] = False  # absent at collection, but not removed while this call ran
+        if after and (op in WRITE_OPS or op == "delete") and (covered or not e.get("later_events")):
+            events = [{"kind": _change_kind(c["reasons"]), "time_utc": _ntfs.iso(c["start"]),
+                       "by": explain(f, key, int(c["start"])), "source": "$J"} for c in after]
+            e["later_events"] = events[:MAX_JOURNAL_EVENTS]
+            if len(events) > MAX_JOURNAL_EVENTS:
+                e["later_events_more"] = len(events) - MAX_JOURNAL_EVENTS
+            e.pop("changed_later_by", None)
+            if events[-1]["by"]:
+                e["changed_later_by"] = events[-1]["by"]
+        if v == "confirmed" and e.get("later_events"):
+            e.pop("size_mismatch", None)
+        e["journal"] = j
+        if v != old:
+            e["disk_verdict"] = v
+            stats[f"verdict_{old}"] -= 1
+            stats[f"verdict_{v}"] += 1
+        stats["journal_confirmed"] += 1 if j.get("confirms") else 0
+        stats["journal_not_covered"] += 0 if covered else 1
+    for k in [k for k, n in stats.items() if k.startswith("verdict_") and n <= 0]:
+        del stats[k]

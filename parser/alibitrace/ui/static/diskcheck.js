@@ -39,7 +39,10 @@ function verdictPill(f) {
   const v = diskVerdict(f);
   const [icon, label, tone] = DISK_VERDICT[v] || DISK_VERDICT.not_checked;
   const text = v === "group" ? `${fmtN(f.extra.group_count)} files changed` : label;
-  return h("span", { class: `verdict ${tone}`, title: f.extra?.on_disk_reason || "" }, h("span", { "aria-hidden": "true" }, icon), text);
+  const j = f.extra?.journal;
+  const title = f.extra?.on_disk_reason || (j?.confirms ? "Confirmed by the NTFS change journal ($J): the file was written while this action ran"
+    : v === "confirmed" ? "The file's times on disk fall inside this action's run" : "");
+  return h("span", { class: `verdict ${tone}`, title }, h("span", { "aria-hidden": "true" }, icon), text);
 }
 const bytes = n => n == null ? "—" : `${fmtN(n)} byte${n === 1 ? "" : "s"}`;
 function timeNear(iso, ref) {
@@ -65,12 +68,39 @@ const OUTSIDE = "A user, another program, or an action whose record was not reco
 function laterEventLines(f, wrote) {
   return (f.extra?.later_events || []).map(ev => {
     const gap = tsMs(ev.time_utc) != null && tsMs(wrote) != null ? fmtDuration((tsMs(ev.time_utc) - tsMs(wrote)) / 1000) : null;
-    const verb = ev.kind === "replaced" ? "Replaced" : "Modified";
+    const verb = LATER_VERB[ev.kind] || "Changed";
     return h("div", { class: "dc-event" }, h("span", { "aria-hidden": "true" }, "→ "),
       `${verb}${gap ? ` ${gap} later` : " later"} by `,
       ev.by ? actionLink(ev.by) : h("span", { class: "dc-outside", title: OUTSIDE }, "something outside the recorded actions"),
       h("span", { class: "faint" }, ` (${timeNear(ev.time_utc, wrote)})`));
-  });
+  }).concat(f.extra?.later_events_more ? [h("div", { class: "dc-event faint" }, `… and ${fmtN(f.extra.later_events_more)} more change${f.extra.later_events_more === 1 ? "" : "s"} in the journal`)] : []);
+}
+const LATER_VERB = { replaced: "Replaced", modified: "Modified", deleted: "Deleted", renamed: "Renamed or moved away", moved_in: "Overwritten by a renamed file" };
+
+/* Windows only: what the NTFS change journal ($J) and $MFT add to the check. */
+function journalLine(f) {
+  const e = f.extra || {}, j = e.journal;
+  const out = [];
+  if (j?.confirms && j.during?.length) {
+    const d = j.during[0];
+    out.push(h("div", { class: "dc-event" }, h("span", { class: "badge tiny-badge", title: "NTFS change journal" }, "$J"),
+      ` ${d.kind === "replaced" ? "created" : d.kind} at ${fmtTs(d.time_utc, false)}`,
+      h("span", { class: "faint" }, ` (${(d.reasons || []).join(", ")})`)));
+  } else if (j && !j.covered && j.starts_utc) {
+    out.push(h("div", { class: "dc-event faint" }, h("span", { class: "badge tiny-badge" }, "$J"),
+      ` starts ${fmtTs(j.starts_utc)}, after this action: its history is gone, so only the file's latest times were checked`));
+  } else if (j && j.covered && j.confirms === false) {
+    out.push(h("div", { class: "dc-event faint" }, h("span", { class: "badge tiny-badge" }, "$J"),
+      " shows no deletion while this action ran: the file was already gone or never existed"));
+  }
+  if (e.journal_disagrees)
+    out.push(h("div", { class: "dc-warn" }, "The file's times fall inside this action, but the $J journal records no write then: the times may have been set by a program."));
+  if ((e.timestamp_flags || []).includes("si_before_fn"))
+    out.push(h("div", { class: "dc-warn", title: "$STANDARD_INFORMATION created time is earlier than $FILE_NAME created time" },
+      "Created time earlier than the $FILE_NAME time: possible timestomping."));
+  if ((e.timestamp_flags || []).includes("usec_zeros"))
+    out.push(h("div", { class: "dc-warn" }, "Timestamps have zero sub-seconds: possibly set by a tool."));
+  return out;
 }
 
 function diskPanel(f, showPath) {
@@ -94,7 +124,9 @@ function diskPanel(f, showPath) {
     foot = laterEventLines(f, wrote);
     if (!foot.length) foot = ["Changed after this action."];
   } else if (v === "not_changed") {
-    foot = [`The file's last change (${timeNear(e.last_change_utc || ft.mtime, wrote)}) was before this action ran, so this action did not change it on disk. The write may have failed or been reverted.`];
+    foot = e.journal?.covered && !e.last_change_utc
+      ? ["The NTFS change journal covers this action and records no write to this file while it ran, so this action did not change it on disk. The write may have failed.", ...laterEventLines(f, wrote)]
+      : [`The file's last change (${timeNear(e.last_change_utc || ft.mtime, wrote)}) was before this action ran, so this action did not change it on disk. The write may have failed or been reverted.`];
   } else {
     foot = [h("div", null, `The agent deleted this file, but it was on disk at collection (last modified ${timeNear(ft.mtime, wrote)}). The deletion may have failed, or the file was recreated.`),
       ...laterEventLines(f, wrote)];
@@ -102,7 +134,7 @@ function diskPanel(f, showPath) {
   return h("div", { class: `disk-check ${tone}` },
     h("div", { class: "dc-head" }, h("span", { "aria-hidden": "true" }, icon), `Disk check: ${label.toLowerCase()}`,
       showPath ? h("span", { class: "dc-path" }, e.resolved_path || f.content) : null, detectionBadge(f)),
-    grid, h("div", { class: "dc-foot" }, ...foot));
+    grid, h("div", { class: "dc-foot" }, ...foot, ...journalLine(f)));
 }
 function diskRow(f, showPath, link) {
   const e = f.extra || {};
@@ -110,11 +142,11 @@ function diskRow(f, showPath, link) {
   const path = e.resolved_path || f.content;
   let detail = null, extra = null;
   if (v === "confirmed") {
-    detail = `${bytes(e.file_size)} · written during this action`;
+    detail = e.on_disk === "present" ? `${bytes(e.file_size)} · written during this action` : "written during this action";
     if (e.size_mismatch) extra = h("span", { class: "dc-warn" }, `size differs: the agent wrote ${bytes(e.expected_size)}`);
     if (e.later_events?.length) extra = h("div", { class: "dc-later" }, laterEventLines(f, e.call_window_utc?.[0] || f.timestamp_utc));
   } else if (v === "exists") detail = `${bytes(e.file_size)} · last modified ${e.file_times?.mtime ? fmtTs(e.file_times.mtime) : "unknown"}`;
-  else if (v === "missing") detail = "deleted, moved or never written";
+  else if (v === "missing") detail = e.mft_deleted_entry ? "deleted: the $MFT still holds its entry" : "deleted, moved or never written";
   else if (v === "deleted") detail = "not on disk at collection";
   else if (v === "not_checked") detail = e.on_disk_reason || "";
   else if (v === "group") {
@@ -124,9 +156,11 @@ function diskRow(f, showPath, link) {
         e.group_count > sample.length ? h("li", { class: "faint" }, `… and ${fmtN(e.group_count - sample.length)} more`) : null));
   }
   const pathEl = showPath || v === "group" ? h("span", { class: "dc-path" }, link ? link(f.record_id, path) : path) : null;
+  const jl = journalLine(f);
   return h("div", { class: "dc-row" }, verdictPill(f), pathEl,
     detail ? h("span", { class: "faint" }, detail) : null, detectionBadge(f),
-    !showPath && link ? link(f.record_id, "details") : null, extra);
+    !showPath && link ? link(f.record_id, "details") : null, extra,
+    jl.length ? h("div", { class: "dc-later" }, jl) : null);
 }
 /* All file checks for one tool call. The path is left out when it is the call's only file and
    it came from the tool's own arguments, because the arguments box above already shows it. */

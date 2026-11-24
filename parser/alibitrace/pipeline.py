@@ -90,6 +90,41 @@ def _attribute_per_home(ctx, records: list) -> tuple[dict, list]:
     return totals, out
 
 
+def _ntfs_loader(ctx, source, out_dir: str, fs_evidence: list):
+    """For a Windows collection: a loader of the MFTECmd $MFT/$J CSVs found in the collection, in
+    --fs-evidence folders, or in KAPE's module output next to ours (<mdest>/FileSystem). None if
+    there are none, so the file check reports why nothing was checked."""
+    if source.os != "windows":
+        return None
+    from . import ntfs
+    dirs = [str(getattr(source, "root", "") or "")] + list(fs_evidence)
+    sibling = os.path.join(os.path.dirname(os.path.abspath(out_dir)), "FileSystem")
+    if os.path.isdir(sibling):
+        dirs.append(sibling)
+    for d in fs_evidence:
+        if not os.path.isdir(d):
+            ctx.warn(f"--fs-evidence {d}: not a folder")
+    csvs = ntfs.find_csvs(dirs)
+    if not csvs["mft"] and not csvs["usn"]:
+        ctx.summary["ntfs"] = {"sources": [], "note": "no MFTECmd $MFT/$J CSV found; Windows file checks skipped"}
+        return None
+    drives = sorted(getattr(source, "drives", {}) or {})
+    default_drive = drives[0] if len(drives) == 1 else None
+
+    def load(wanted, ranges, is_noise):
+        ev = ntfs.load(csvs, wanted, ntfs.Spans(ranges), is_noise, default_drive)
+        summary = ev.summary()
+        summary["sources"] = [{"path": p, "kind": kind, "sha256": _sha256_file(p), "size": os.path.getsize(p)}
+                              for kind in ("mft", "usn") for p in csvs[kind]]
+        ctx.summary["ntfs"] = summary
+        for w in ev.warnings:
+            ctx.warn(w)
+        if not csvs["usn"]:
+            ctx.warn("no $J CSV: Windows file checks use $MFT times only (no change history)")
+        return ev
+    return load
+
+
 def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[list] = None,
         unallocated: Optional[list] = None, show_secrets: bool = False, recover: bool = True,
         carve: bool = True, workspace: Optional[str] = None, keep_workspace: bool = False,
@@ -97,7 +132,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         hermes_homes: Optional[list] = None, scan_only: bool = False, app: str = "all",
         ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
         ollama_model_roots: Optional[list] = None, extract_attachments: bool = False,
-        openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None) -> dict:
+        openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None,
+        fs_evidence: Optional[list] = None) -> dict:
     require_separate_paths(input_path, out_dir, workspace)
     selected = adapters(app)
     started = datetime.now(timezone.utc)
@@ -148,7 +184,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         if not scan_only:
             # Before attribution, so file records found from shell/code calls inherit each call's attribution.
             from .filecheck import check_files
-            ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os)
+            ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os,
+                                                     _ntfs_loader(ctx, source, out_dir, fs_evidence or []))
 
         assign_ids(records)
         # One attribution method for Linux (UAC) and Windows (KAPE) evidence: it works on records
