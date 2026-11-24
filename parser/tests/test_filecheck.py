@@ -226,6 +226,51 @@ class CheckFilesTests(unittest.TestCase):
         self.assertEqual(got, {"r1": "exists", "w2": "not_changed", "d1": "deleted",
                                "d2": "still_present", "w3": "missing"})
 
+    def test_no_file_times_is_not_confirmed(self):
+        path = f"{HOME}/notimes.txt"
+        bf = {path: {"mode": "-rw-r--r--", "size": 5}}
+        recs = [self.session] + self.file_op("w1", "write_file", path, "write", {"content": "hello"}, T)
+        recs, _ = self.run_check(recs, bodyfile=bf)
+        e = ops_for(recs, "w1")[0].extra
+        self.assertEqual(e["disk_verdict"], "exists")
+        self.assertTrue(e["no_file_times"])
+
+    def test_permission_changes_use_ctime(self):
+        path = f"{HOME}/key.pem"
+        changed = {path: dict(bf_entry(T - 5000), ctime=T + 1)}   # chmod moved only ctime
+        untouched = {path: bf_entry(T - 5000)}
+        self.assertEqual([(p, o) for p, o, _ in parse_shell("chmod 600 ~/key.pem")], [("~/key.pem", "permissions")])
+        recs = [self.session] + call("c1", "terminal", {"command": "chmod 600 ~/key.pem"})
+        recs, _ = self.run_check(recs, bodyfile=changed)
+        self.assertEqual(ops_for(recs, "c1")[0].extra["disk_verdict"], "confirmed")
+        recs = [self.session] + call("c1", "terminal", {"command": "chown bob ~/key.pem"})
+        recs, _ = self.run_check(recs, bodyfile=untouched)
+        self.assertEqual(ops_for(recs, "c1")[0].extra["disk_verdict"], "not_changed")
+
+    def test_added_file_records_carry_the_call_attribution(self):
+        recs = [self.session] + call("c1", "terminal", {"command": "echo hi > ~/hello.txt"})
+        c = recs[1]
+        c.record_id, c.attribution, c.attribution_basis = "call-1", "user_requested", "db_link"
+        c.originating_instruction_id, c.originating_instruction_text = "msg-1", "say hi"
+        recs, _ = self.run_check(recs)
+        f = ops_for(recs, "c1")[0]
+        self.assertEqual((f.attribution, f.attribution_basis, f.originating_instruction_text),
+                         ("user_requested", "db_link", "say hi"))
+        self.assertIn("call-1", f.corroborated_by)
+
+    def test_call_rebuilt_from_the_log_gets_time_window_files(self):
+        # attribution rebuilds calls from agent.log: no tool call id, no arguments, a duration
+        c = Record(app="hermes", artifact_type="tool_call", provenance="log_only", session_id="s1",
+                   tool_name="terminal", timestamp_utc=ts(T), source_original_path=STATE,
+                   record_id="logcall-1", attribution="autonomous", extra={"duration_s": 2})
+        recs, _ = self.run_check([self.session, c])
+        ops = [r for r in recs if r.artifact_type == "file_operation"]
+        side = next(f for f in ops if f.content == f"{HOME}/side-effect.txt")
+        self.assertEqual(side.extra["detection"], ["time_window"])
+        self.assertEqual(side.extra["call_record_id"], "logcall-1")
+        self.assertEqual(side.attribution, "autonomous")
+        self.assertEqual(side.extra["disk_verdict"], "confirmed")
+
     def test_windows_collections_are_not_checked(self):
         recs, _ = self.run_check(self.file_tool("C:/Users/a/x.txt"), bodyfile={}, os_name="windows")
         f = ops_for(recs, "f1")[0]

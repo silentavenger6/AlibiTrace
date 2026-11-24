@@ -38,6 +38,7 @@ DELETE_REASONS = {"FileDelete"}
 RENAME_OLD = {"RenameOldName"}
 RENAME_NEW = {"RenameNewName"}
 WRITE_REASONS = CREATE_REASONS | DATA_REASONS | RENAME_NEW
+PERMISSION_REASONS = {"SecurityChange", "BasicInfoChange"}  # ACL or attribute change, no data written
 CHANGE_REASONS = WRITE_REASONS | DELETE_REASONS | RENAME_OLD
 
 

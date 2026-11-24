@@ -285,7 +285,7 @@ function resultView(text) {
 function callItem(r) {
   const idx = state.cur.idx;
   const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
-  const ops = r.tool_call_id ? idx.fileOps.get(key(r.session_id, r.tool_call_id)) || [] : [];
+  const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id) || [];
   const status = res?.tool_status || r.tool_status;
   const el = h("article", { class: `item call${r.provenance !== "intact" ? " not-intact" : ""}`, id: "rec-" + r.record_id });
   el.append(h("div", { class: "item-head" },

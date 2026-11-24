@@ -181,12 +181,6 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             records += system.collect(ctx)
         if carve and not scan_only:
             records += carve_all(ctx, records, swap or [], unallocated or [])
-        if not scan_only:
-            # Before attribution, so file records found from shell/code calls inherit each call's attribution.
-            from .filecheck import check_files
-            ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os,
-                                                     _ntfs_loader(ctx, source, out_dir, fs_evidence or []))
-
         assign_ids(records)
         # One attribution method for Linux (UAC) and Windows (KAPE) evidence: it works on records
         # alone. It adds log-only tool calls, so the record list is rebuilt from its output.
@@ -207,6 +201,13 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         from .apps.lmstudio import link_records as link_lmstudio
         attribution["lmstudio"] = link_lmstudio([r for r in records if r.app == "lmstudio"])
         assign_ids(records)
+        if not scan_only:
+            # After attribution, so tool calls it rebuilds from logs are checked too; the file
+            # records the check adds copy their call's attribution.
+            from .filecheck import check_files
+            ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os,
+                                                     _ntfs_loader(ctx, source, out_dir, fs_evidence or []))
+            assign_ids(records)
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
         from .gaps import find_gaps

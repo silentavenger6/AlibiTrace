@@ -66,6 +66,9 @@ AGENT_STATE_RE = re.compile(
     r"[^/]*\.lock$|auth\.json$)")
 CONTENT_ARG_KEYS = ("content", "contents", "text", "data", "body", "file_text")
 READ_OPS = ("read", "list", "search", "access")
+ATTRIBUTION_FIELDS = ("run_id", "attribution", "attribution_basis", "originating_instruction_id",
+                      "originating_instruction_text", "proximate_trigger_id", "trigger_is_external_content")
+PERMISSION_OPS = ("permissions",)  # chmod/chown/icacls: only the metadata-change time (ctime) moves
 WRITE_OPS = ("write", "append", "create", "modify", "copy", "move", "mkdir", "changed")
 SKIP_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
 
@@ -287,7 +290,7 @@ def _command_ops(words: list, depth: int) -> list:
     if prog == "ln" and args:
         return [(args[-1], "create", None)]
     if prog in ("chmod", "chown", "chgrp") and len(args) >= 2:
-        return [(a, "modify", None) for a in args[1:]]
+        return [(a, "permissions", None) for a in args[1:]]
     if prog == "sed" and any(o.startswith("-i") or o.startswith("--in-place") for o in opts):
         has_e = any(o in ("-e", "--expression") or o.startswith("-e") for o in opts)
         return [(a, "modify", None) for a in (args if has_e else args[1:])]
@@ -442,7 +445,8 @@ _PS_OPS = {"set-content": "write", "sc": "write", "out-file": "write", "add-cont
            "erase": "delete", "rd": "delete", "copy-item": "copy", "copy": "copy", "cpi": "copy",
            "move-item": "move", "move": "move", "mi": "move", "rename-item": "rename", "ren": "rename",
            "rni": "rename", "md": "mkdir", "invoke-webrequest": "download", "iwr": "download",
-           "expand-archive": "extract", "start-bitstransfer": "download"}
+           "expand-archive": "extract", "start-bitstransfer": "download", "icacls": "permissions",
+           "set-acl": "permissions", "attrib": "permissions"}
 _PS_PATH_PARAMS = {"-path": "path", "-literalpath": "path", "-filepath": "path", "-destination": "dest",
                    "-outfile": "dest", "-destinationpath": "dest", "-newname": "newname", "-name": "name",
                    "-source": "path"}
@@ -492,7 +496,10 @@ def _win_command_ops(words: list, depth: int) -> list:
             positional.append(w)
             j += 1
     src = named.get("path") or (positional[0] if positional else None)
-    if op in ("write", "append", "delete", "mkdir"):
+    if prog == "attrib":
+        targets = [w for w in positional if not re.match(r"^[+-][rahsil]$", w, re.I)]
+        return [(targets[-1], "permissions", None)] if targets else []
+    if op in ("write", "append", "delete", "mkdir", "permissions"):
         return [(src, op, None)] if src else []
     if op == "create":
         if not src:
@@ -592,11 +599,25 @@ def _times(entry: dict) -> dict:
     return {k: epoch_to_iso(entry[k]) for k in ("atime", "mtime", "ctime", "crtime") if entry.get(k)}
 
 
-def _in_window(entry: dict, window) -> bool:
+def _call_key(r: Record) -> Optional[tuple]:
+    """Key joining a tool call with its file records. Calls rebuilt from agent.log have no tool
+    call id (the log holds no arguments either); their file records point at the call's record id."""
+    if r.tool_call_id:
+        return (r.app, r.session_id, r.tool_call_id)
+    ref = r.record_id if r.artifact_type == "tool_call" else r.extra.get("call_record_id")
+    return (r.app, r.session_id, "record:" + ref) if ref else None
+
+
+def _change_keys(op: Optional[str]) -> tuple:
+    """The file times an operation moves: a permission change only moves ctime."""
+    return ("ctime",) if op in PERMISSION_OPS else ("mtime", "crtime")
+
+
+def _in_window(entry: dict, window, op: Optional[str] = None) -> bool:
     if not window:
         return False
     a, b = window
-    return any(isinstance(entry.get(k), int) and a <= entry[k] <= b for k in ("mtime", "crtime"))
+    return any(isinstance(entry.get(k), int) and a <= entry[k] <= b for k in _change_keys(op))
 
 
 def collapse(paths: list, limit: int) -> list:
@@ -705,13 +726,14 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
             f.extra["file_times_exact"] = dict(entry["times_exact"])
         if entry.get("size") is not None:
             f.extra["file_size"] = entry["size"]
-        f.extra["changed_during_call"] = _in_window(entry, window)
+        f.extra["changed_during_call"] = _in_window(entry, window, f.extra.get("operation"))
         stats["present"] += 1
 
     calls = {}
     for r in records:
-        if r.artifact_type == "tool_call" and r.tool_call_id:
-            calls[(r.app, r.session_id, r.tool_call_id)] = r
+        k = _call_key(r) if r.artifact_type == "tool_call" else None
+        if k:
+            calls[k] = r
 
     def is_shell(call: Record) -> bool:
         name = (call.tool_name or "").lower()
@@ -734,7 +756,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
         for f in records:
             if f.artifact_type != "file_operation":
                 continue
-            c = calls.get((f.app, f.session_id, f.tool_call_id))
+            c = calls.get(_call_key(f))
             home, cwd = context(c) if c is not None else (plat.home(f.source_original_path), None)
             p, _ = plat.resolve(f.extra.get("path") or f.content or "", home, cwd)
             if p:
@@ -768,7 +790,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
     for f in records:
         if f.artifact_type != "file_operation" or "on_disk" in f.extra:
             continue
-        call = calls.get((f.app, f.session_id, f.tool_call_id))
+        call = calls.get(_call_key(f))
         home, cwd = context(call) if call is not None else (plat.home(f.source_original_path), None)
         window = window_for(call)[0] if call is not None else None
         raw = f.extra.get("path") or f.content or ""
@@ -866,7 +888,15 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
                        source_sha256=call.source_sha256)
             f.extra = {"path": content, "operation": op, "operations": info["ops"], "detection": det,
                        "confidence": "strong" if len(det) == 2 else "candidate",
-                       "locator": f"filecheck|{call.tool_call_id}|{k}"}
+                       "locator": f"filecheck|{call.tool_call_id or call.record_id}|{k}"}
+            if not call.tool_call_id:
+                f.extra["call_record_id"] = call.record_id
+            # The check runs after attribution: the file record carries its call's attribution,
+            # as attribution does for the file records parsed from file tools.
+            for name in ATTRIBUTION_FIELDS:
+                setattr(f, name, getattr(call, name))
+            if call.record_id:
+                f.corroborated_by.append(call.record_id)
             if wnote:
                 f.extra["window_note"] = wnote
             if shared and "time_window" in det:
@@ -904,7 +934,7 @@ def _verdicts(records: list, calls: dict, window_for, index, stats, plat=None) -
     ops = [f for f in records if f.artifact_type == "file_operation"]
     windows = {}
     for f in ops:
-        call = calls.get((f.app, f.session_id, f.tool_call_id))
+        call = calls.get(_call_key(f))
         w = window_for(call)[0] if call is not None else None
         windows[id(f)] = w
         if w:
@@ -924,7 +954,8 @@ def _verdicts(records: list, calls: dict, window_for, index, stats, plat=None) -
             return None
         g = max(hits, key=lambda g: windows[id(g)][0])
         return {"session_id": g.session_id, "tool_call_id": g.tool_call_id, "tool_name": g.tool_name,
-                "timestamp_utc": g.timestamp_utc, "operation": g.extra.get("operation")}
+                "timestamp_utc": g.timestamp_utc, "operation": g.extra.get("operation"),
+                "call_record_id": g.extra.get("call_record_id")}
 
     def later_events(f, path, entry, w):
         """Changes after this call's run: the file replaced (new creation time) and/or modified."""
@@ -956,8 +987,11 @@ def _verdicts(records: list, calls: dict, window_for, index, stats, plat=None) -
         elif op in READ_OPS or w is None or entry is None:
             v = "exists"
         else:
-            last = max([t for t in (entry.get("mtime"), entry.get("crtime")) if isinstance(t, int)] or [0])
-            if last and last > w[1]:
+            last = max([t for t in (entry.get(k) for k in _change_keys(op)) if isinstance(t, int) and t > 0] or [0])
+            if not last:
+                v = "exists"  # no usable time on disk: present, but not confirmed either way
+                e["no_file_times"] = True
+            elif last > w[1]:
                 v = "changed_later"
             elif last and last < w[0]:
                 v = "not_changed"
@@ -1021,7 +1055,7 @@ def _journal_verdicts(records: list, calls: dict, window_for, ntfs, plat, stats)
     ops = [f for f in records if f.artifact_type == "file_operation"]
     windows, by_key = {}, defaultdict(list)
     for f in ops:
-        call = calls.get((f.app, f.session_id, f.tool_call_id))
+        call = calls.get(_call_key(f))
         w = window_for(call)[0] if call is not None else None
         windows[id(f)] = w
         p = f.extra.get("resolved_path") or f.extra.get("path") or f.content
@@ -1034,7 +1068,8 @@ def _journal_verdicts(records: list, calls: dict, window_for, ntfs, plat, stats)
             return None
         g = max(hits, key=lambda g: windows[id(g)][0])
         return {"session_id": g.session_id, "tool_call_id": g.tool_call_id, "tool_name": g.tool_name,
-                "timestamp_utc": g.timestamp_utc, "operation": g.extra.get("operation")}
+                "timestamp_utc": g.timestamp_utc, "operation": g.extra.get("operation"),
+                "call_record_id": g.extra.get("call_record_id")}
 
     for f in ops:
         e = f.extra
@@ -1055,7 +1090,19 @@ def _journal_verdicts(records: list, calls: dict, window_for, ntfs, plat, stats)
         op = e.get("operation") or "access"
         old = v = e.get("disk_verdict")
         reasons_during = set().union(*(c["reasons"] for c in during)) if during else set()
-        if op in WRITE_OPS:
+        if op in PERMISSION_OPS:
+            raw = [r for t, rs in ntfs.journal.get(key, []) if w[0] <= t <= w[1] for r in rs]
+            if _ntfs.PERMISSION_REASONS.intersection(raw):
+                v, j["confirms"] = "confirmed", True
+                j["during"] += [{"time_utc": _ntfs.iso(t), "kind": "permissions", "reasons": list(rs)}
+                                for t, rs in ntfs.journal.get(key, [])
+                                if w[0] <= t <= w[1] and _ntfs.PERMISSION_REASONS.intersection(rs)][:1]
+            elif covered and v in ("confirmed", "changed_later"):
+                if v == "confirmed":
+                    e["journal_disagrees"] = True
+                else:
+                    v = "not_changed"
+        elif op in WRITE_OPS:
             if reasons_during & _ntfs.WRITE_REASONS:
                 v, j["confirms"] = "confirmed", True
             elif covered and v in ("confirmed", "changed_later"):

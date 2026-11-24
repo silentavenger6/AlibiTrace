@@ -53,11 +53,12 @@ function openDrawer(r, push = false, back = false) {
     parts.push(sec("Arguments", longText(args && typeof args === "object" ? JSON.stringify(args, null, 2) : r.tool_args ?? "(none stored)", "code", 50000)));
     const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
     if (res) parts.push(sec(`Output · ${res.tool_status || "result"}`, longText(res.tool_result, "out", 50000), h("div", { class: "row more" }, recordLink(res.record_id, "Open the output record"))));
-    const ops = r.tool_call_id ? idx.fileOps.get(key(r.session_id, r.tool_call_id)) : null;
+    const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id);
     if (ops?.length) parts.push(sec("Files", diskChecks(ops, recordLink)));
   } else if (r.artifact_type === "file_operation") {
     const e = r.extra || {};
-    const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id)) : null;
+    const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id))
+      : r.extra?.call_record_id ? idx.byId.get(r.extra.call_record_id) : null;
     if (call) parts.push(sec("Tool call", recordLink(call.record_id)));
     const ft = e.file_times || {};
     const v = diskVerdict(r);

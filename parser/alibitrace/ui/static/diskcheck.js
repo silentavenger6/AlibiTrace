@@ -58,7 +58,9 @@ function jumpToRecord(r) {
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
 function actionLink(by) {
-  const call = state.cur?.idx.callByKey.get(key(by.session_id, by.tool_call_id));
+  const idx = state.cur?.idx;
+  const call = by.tool_call_id ? idx?.callByKey.get(key(by.session_id, by.tool_call_id))
+    : by.call_record_id ? idx?.byId.get(by.call_record_id) : null;
   const label = `${by.tool_name || "action"}${call?._n != null ? ` #${call._n}` : ""}`;
   const pill = h("span", { class: "badge tool" }, label);
   return call ? h("button", { class: "linkish", type: "button", title: "Go to that action", onclick: () => jumpToRecord(call) }, pill, " Go to action") : pill;
@@ -113,20 +115,30 @@ function diskPanel(f, showPath) {
     const t = tsMs(iso), w = e.call_window_utc;
     return t != null && w && t >= tsMs(w[0]) - 1500 && t <= tsMs(w[1]) + 2500;
   };
-  const cell = (val, diff) => h("div", { class: `val${diff ? " diff" : ""}` }, val);
+  const cell = (val, diff, title) => h("div", { class: `val${diff ? " diff" : ""}`, title: title || null }, val);
+  /* The agent column shows only what this action claims to have done: a creation time only when it
+     created the file (the operation says so, the $J logged a FileCreate, or the creation time falls in
+     its run), a modification time only when it wrote. */
+  const op = e.operation || "";
+  const perms = op === "permissions", del = op === "delete" || v === "still_present";
+  const created = ["create", "mkdir"].includes(op) || (e.journal?.during || []).some(d => (d.reasons || []).includes("FileCreate"))
+    || (!!ft.crtime && inWindow(ft.crtime));
+  const notByAction = "Not done by this action";
   const grid = h("div", { class: "dc-grid" },
-    h("div", { class: "k" }), h("div", { class: "k" }, v === "still_present" ? "Agent deleted" : "Agent wrote"), h("div", { class: "k" }, "On disk at collection"),
+    h("div", { class: "k" }), h("div", { class: "k" }, del ? "Agent deleted" : perms ? "Agent changed permissions" : "Agent wrote"), h("div", { class: "k" }, "On disk at collection"),
     h("div", { class: "k" }, "Size"), cell(bytes(e.expected_size)), cell(bytes(e.file_size), e.expected_size != null && e.file_size !== e.expected_size),
-    h("div", { class: "k" }, "Created"), cell(timeNear(wrote, wrote)), cell(timeNear(ft.crtime, wrote), ft.crtime && !inWindow(ft.crtime)),
-    h("div", { class: "k" }, "Modified"), cell(timeNear(wrote, wrote)), cell(timeNear(ft.mtime, wrote), ft.mtime && !inWindow(ft.mtime)));
+    h("div", { class: "k" }, "Created"), created && !del ? cell(timeNear(wrote, wrote)) : cell("—", false, notByAction), cell(timeNear(ft.crtime, wrote), created && ft.crtime && !inWindow(ft.crtime)),
+    h("div", { class: "k" }, "Modified"), perms || del ? cell("—", false, notByAction) : cell(timeNear(wrote, wrote)), cell(timeNear(ft.mtime, wrote), !perms && !del && ft.mtime && !inWindow(ft.mtime)),
+    ...(perms ? [h("div", { class: "k" }, "Metadata changed"), cell(timeNear(wrote, wrote)), cell(timeNear(ft.ctime, wrote), ft.ctime && !inWindow(ft.ctime))] : []),
+    ...(del ? [h("div", { class: "k" }, "Deleted"), cell(timeNear(wrote, wrote)), cell("still on disk", true)] : []));
   let foot;
   if (v === "changed_later") {
     foot = laterEventLines(f, wrote);
     if (!foot.length) foot = ["Changed after this action."];
   } else if (v === "not_changed") {
     foot = e.journal?.covered && !e.last_change_utc
-      ? ["The NTFS change journal covers this action and records no write to this file while it ran, so this action did not change it on disk. The write may have failed.", ...laterEventLines(f, wrote)]
-      : [`The file's last change (${timeNear(e.last_change_utc || ft.mtime, wrote)}) was before this action ran, so this action did not change it on disk. The write may have failed or been reverted.`];
+      ? [`The NTFS change journal covers this action and records no ${perms ? "permission change" : "write"} to this file while it ran, so this action did not change it on disk. It may have failed.`, ...laterEventLines(f, wrote)]
+      : [`The file's last change (${timeNear(e.last_change_utc || ft.mtime, wrote)}) was before this action ran, so this action did not change it on disk. The ${perms ? "permission change" : "write"} may have failed or been reverted.`];
   } else {
     foot = [h("div", null, `The agent deleted this file, but it was on disk at collection (last modified ${timeNear(ft.mtime, wrote)}). The deletion may have failed, or the file was recreated.`),
       ...laterEventLines(f, wrote)];
@@ -142,10 +154,12 @@ function diskRow(f, showPath, link) {
   const path = e.resolved_path || f.content;
   let detail = null, extra = null;
   if (v === "confirmed") {
-    detail = e.on_disk === "present" ? `${bytes(e.file_size)} · written during this action` : "written during this action";
+    const did = e.operation === "permissions" ? "permissions changed during this action" : "written during this action";
+    detail = e.on_disk === "present" ? `${bytes(e.file_size)} · ${did}` : did;
     if (e.size_mismatch) extra = h("span", { class: "dc-warn" }, `size differs: the agent wrote ${bytes(e.expected_size)}`);
     if (e.later_events?.length) extra = h("div", { class: "dc-later" }, laterEventLines(f, e.call_window_utc?.[0] || f.timestamp_utc));
-  } else if (v === "exists") detail = `${bytes(e.file_size)} · last modified ${e.file_times?.mtime ? fmtTs(e.file_times.mtime) : "unknown"}`;
+  } else if (v === "exists") detail = e.no_file_times ? `${bytes(e.file_size)} · no file times on disk, so this action cannot be confirmed`
+    : `${bytes(e.file_size)} · last modified ${e.file_times?.mtime ? fmtTs(e.file_times.mtime) : "unknown"}`;
   else if (v === "missing") detail = e.mft_deleted_entry ? "deleted: the $MFT still holds its entry" : "deleted, moved or never written";
   else if (v === "deleted") detail = "not on disk at collection";
   else if (v === "not_checked") detail = e.on_disk_reason || "";

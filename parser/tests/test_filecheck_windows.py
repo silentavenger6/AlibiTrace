@@ -271,6 +271,16 @@ class JournalVerdictTests(unittest.TestCase):
         self.assertEqual(ops[0].extra["detection"], ["command", "time_window"])
         self.assertEqual(ops[0].extra["disk_verdict"], "confirmed")
 
+    def test_permission_change_confirmed_by_security_change(self):
+        self.assertEqual(parse_windows_shell(r"icacls C:\x\a.txt /grant bob:F")[0][:2], ("C:/x/a.txt", "permissions"))
+        self.assertEqual(parse_windows_shell(r"attrib +h C:\x\a.txt")[0][:2], ("C:/x/a.txt", "permissions"))
+        recs = call("c1", "terminal", {"command": r"icacls C:\Users\bob\Desktop\a.txt /grant bob:F"})
+        recs, _ = self.run_check(recs, [mft_row(66, self.D, "a.txt", T - 5000)], [
+            self.START, usn_row(self.D, "a.txt", T + 1, "SecurityChange|Close")])
+        f = [o for o in ops_for(recs, "c1") if o.extra["operation"] == "permissions"][0]
+        self.assertEqual(f.extra["disk_verdict"], "confirmed")
+        self.assertTrue(f.extra["journal"]["confirms"])
+
     def test_timestomp_flag_is_carried(self):
         recs = file_tool("r1", "C:/Users/bob/Desktop/s.txt", op="read", tool="read_file")
         recs, _ = self.run_check(recs, [mft_row(65, self.D, "s.txt", T - 90000, fn_created=T - 10)])
