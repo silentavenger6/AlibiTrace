@@ -145,6 +145,10 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             records += system.collect(ctx)
         if carve and not scan_only:
             records += carve_all(ctx, records, swap or [], unallocated or [])
+        if not scan_only:
+            # Before attribution, so file records found from shell/code calls inherit each call's attribution.
+            from .filecheck import check_files
+            ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os)
 
         assign_ids(records)
         # One attribution method for Linux (UAC) and Windows (KAPE) evidence: it works on records

@@ -27,6 +27,8 @@ def _cell(value) -> str:
     elif isinstance(value, bool):
         value = "true" if value else "false"
     text = str(value)
+    if "\x00" in text:  # the csv module cannot write NUL bytes (recovered rows can hold them); JSONL keeps them
+        text = text.replace("\x00", "\\0")
     if len(text) > CSV_CELL_LIMIT:
         text = text[:CSV_CELL_LIMIT] + " [truncated in CSV; see records.jsonl]"
     if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):

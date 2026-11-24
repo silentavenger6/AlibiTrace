@@ -297,10 +297,7 @@ function callItem(r) {
     r._n != null ? h("span", { class: "faint" }, `#${r._n}`) : h("span", { class: "badge outline" }, "compaction copy"),
     h("span", { class: "actions" }, inspectBtn(r))));
   el.append(...argsView(r));
-  if (ops.length) {
-    el.append(h("ul", { class: "files" }, ops.map(f => h("li", null, `${f.extra?.operation || "access"} ${f.content}`,
-      f.extra?.file_times?.mtime ? h("span", { class: "faint" }, ` · file modified ${fmtTs(f.extra.file_times.mtime)}`) : null))));
-  }
+  if (ops.length) el.append(diskChecks(ops, recordLink));
   if (r.attribution === "autonomous" && r.proximate_trigger_id) {
     const trig = idx.byId.get(r.proximate_trigger_id);
     el.append(h("div", { class: "why" }, "Chosen after reading:", recordLink(r.proximate_trigger_id, trig ? summarize(trig, 100) : null)));
