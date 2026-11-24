@@ -76,7 +76,7 @@ function renderActions(body) {
       : null;
     tableCard.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table actions-table" },
       h("thead", null, h("tr", null, ["#", `Time (${tzLabel()})`, "Agent", "Tool", "What it did", "Why", "Result", "Session", "Source"].map(t => h("th", null, t)))),
-      h("tbody", null, body))), more);
+      h("tbody", null, body))), ...(more ? [more] : []));
   }
   csv.addEventListener("click", () => exportActions(filtered()));
   draw();
