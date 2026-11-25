@@ -239,16 +239,11 @@ class OllamaTests(unittest.TestCase):
         except ImportError:
             self.skipTest("install Windows Solution/requirements-dev.txt for YAML checks")
         solution = REPO / "Windows Solution"
-        for relative in ("kape/Targets/AlibiTrace_Ollama_Desktop.tkape", "kape/Targets/AlibiTrace_Ollama_Runtime.tkape",
-                         "kape/Modules/AlibiTrace_Ollama.mkape"):
+        for relative in ("kape/Targets/AlibiTrace_Ollama_Desktop.tkape", "kape/Targets/AlibiTrace_Ollama_Runtime.tkape"):
             doc = yaml.safe_load((solution / relative).read_text())
             uuid.UUID(doc["Id"])
-            if "Targets" in doc:
-                self.assertTrue(doc["RecreateDirectories"])
-                self.assertFalse(any("blobs" in target["Path"] for target in doc["Targets"]))
-            else:
-                self.assertIn("--app ollama", doc["Processors"][0]["CommandLine"])
-                self.assertIn('parse %sourceDirectory% --out %destinationDirectory%', doc["Processors"][0]["CommandLine"])
+            self.assertTrue(doc["RecreateDirectories"])
+            self.assertFalse(any("blobs" in target["Path"] for target in doc["Targets"]))
         module_spec = importlib.util.spec_from_file_location("metadata_target", solution / "scripts/build_ollama_metadata_target.py")
         target_module = importlib.util.module_from_spec(module_spec)
         module_spec.loader.exec_module(target_module)

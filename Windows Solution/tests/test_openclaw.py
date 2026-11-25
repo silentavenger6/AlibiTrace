@@ -178,13 +178,9 @@ class OpenClawTests(unittest.TestCase):
         import yaml
         solution = Path(__file__).resolve().parents[1]
         target = yaml.safe_load((solution/'kape/Targets/AlibiTrace_OpenClaw.tkape').read_text())
-        module = yaml.safe_load((solution/'kape/Modules/AlibiTrace_OpenClaw.mkape').read_text())
         self.assertTrue(target['RecreateDirectories'])
         self.assertTrue(any('agents\\*\\agent' in e['Path'] and e['FileMask']=='openclaw-agent.sqlite*' for e in target['Targets']))
         self.assertFalse(any(e['Recursive'] and e['Path'].endswith('.openclaw*\\') for e in target['Targets']))
-        command = module['Processors'][0]['CommandLine']
-        self.assertIn('--app openclaw',command)
-        self.assertNotIn('"%sourceDirectory%"',command)
 
     def test_profile_discovery_and_orphan_wal_inventory(self):
         profile = self.home.with_name('.openclaw-work')

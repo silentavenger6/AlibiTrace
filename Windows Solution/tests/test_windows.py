@@ -125,17 +125,10 @@ class WindowsTests(unittest.TestCase):
             self.skipTest("install Windows Solution/requirements-dev.txt for YAML checks")
         solution = REPO / "Windows Solution"
         target = yaml.safe_load((solution / "kape/Targets/AlibiTrace_Hermes.tkape").read_text())
-        module = yaml.safe_load((solution / "kape/Modules/AlibiTrace.mkape").read_text())
         uuid.UUID(target["Id"])
-        uuid.UUID(module["Id"])
         self.assertTrue(target["RecreateDirectories"])
         for entry in target["Targets"]:
             self.assertTrue({"Name", "Category", "Path", "Recursive", "FileMask"} <= set(entry))
-        processor = module["Processors"][0]
-        self.assertIn('parse %sourceDirectory% --out %destinationDirectory%', processor["CommandLine"])
-        self.assertNotIn('"%sourceDirectory%"', processor["CommandLine"])
-        self.assertNotIn('"%destinationDirectory%"', processor["CommandLine"])
-        self.assertIn("--input-format kape", processor["CommandLine"])
         for fact in self.facts["files"]:
             if not fact["path"].startswith("C/"):
                 continue  # custom paths need a separate acquisition target

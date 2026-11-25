@@ -63,15 +63,8 @@ python -m pip install -r 'Windows Solution/requirements-build.txt'
 
 For environments whose default temporary directory is inaccessible, set both
 `TEMP` and `TMP` to an existing writable directory outside the evidence/output.
-Deploy `dist/AlibiTrace.exe` into `KAPE/Modules/bin/AlibiTrace/`, and copy target
-and module definitions into the VM's corresponding KAPE directories.
-
-For an existing collection containing `C/Users/...`, disable Target processing
-in gkape and set Module source to that collection root. Select
-`AlibiTrace_Ollama` and a separate Module destination. Targets are for acquisition
-from the original source drive; they are not needed to parse a collection again.
-KAPE 1.3.0.2 was observed to quote the module source/destination substitutions
-itself, so module definitions must not wrap those placeholders in extra quotes.
+Copy the target definitions into the VM's KAPE `Targets` directory. There are no
+KAPE modules: KAPE only collects, and the collection is parsed with `alibitrace`.
 An earlier definition double-quoted paths with spaces and failed argument parsing.
 
 Generate disposable staged evidence without installing Hermes:

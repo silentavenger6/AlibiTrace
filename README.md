@@ -8,7 +8,7 @@ AlibiTrace answers one question: **what did the user use their local LLM for?** 
 |---|---|---|
 | **Platform** | Python parser, CLI and web UI. Every other part feeds into it. | [parser/](parser/) |
 | **Linux extension (UAC)** | AlibiTrace artifacts and a profile for UAC | [Linux Solution/](Linux%20Solution/) |
-| **Windows extension (KAPE)** | AlibiTrace targets and modules, plus a packaged `AlibiTrace.exe` | [Windows Solution/](Windows%20Solution/) |
+| **Windows extension (KAPE)** | AlibiTrace targets, plus a packaged `AlibiTrace.exe` | [Windows Solution/](Windows%20Solution/) |
 
 More background: [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (mission and architecture). Licence: [MIT](LICENSE).
 
@@ -38,7 +38,6 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
 2. In that folder run `powershell -ExecutionPolicy Bypass -File .\Get-KAPEUpdate.ps1`, then `.\kape.exe --sync`.
 3. Copy the AlibiTrace definitions into KAPE:
    - `Windows Solution\kape\Targets\AlibiTrace*.tkape` into `C:\Tools\KAPE\Targets\AlibiTrace\`
-   - `Windows Solution\kape\Modules\*.mkape` into `C:\Tools\KAPE\Modules\AlibiTrace\`
 
    ![KAPE Targets folder](docs/images/image-1.png)
 4. As Administrator, from the KAPE folder:
@@ -173,8 +172,6 @@ If your default temp folder is inaccessible, set both `TEMP` and `TMP` to a writ
 | Copy from this repo | To the KAPE kit |
 |---|---|
 | `Windows Solution/kape/Targets/*.tkape` | `KAPE/Targets/AlibiTrace/` |
-| `Windows Solution/kape/Modules/*.mkape` | `KAPE/Modules/AlibiTrace/` |
-| `Windows Solution/dist/AlibiTrace.exe` | `KAPE/Modules/bin/AlibiTrace/AlibiTrace.exe` |
 
 Targets:
 
@@ -185,12 +182,7 @@ Targets:
 - `AlibiTrace_LMStudio_Conversations`: LM Studio chats, presets and home pointer. For LM Studio 0.4+ (the agent app), this includes each project's chat database (`.lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite` with its `-wal`), project names and the project workspaces the agent writes to.
 - `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs (including the agent app's `server-logs`) and model metadata (model weights excluded).
 
-Modules:
-
-- `AlibiTrace`: runs `parse --input-format kape --no-carve`.
-- `AlibiTrace_Ollama`: the same, with `--app ollama`.
-- `AlibiTrace_OpenClaw`: the same, with `--app openclaw`.
-- `AlibiTrace_LMStudio`: the same, with `--app lmstudio`. Deleted chat entries in the agent app's databases are recovered as historical candidates.
+There are no KAPE modules. KAPE only collects; parsing happens on the workstation (§10).
 
 ### 9c. Collect (on the target)
 
@@ -202,7 +194,7 @@ From the KAPE kit, as Administrator:
 
 Keep the collection's recreated drive layout, for example `Collection\C\Users\Alice\AppData\Local\hermes\state.db`. The parser takes drive letters and original paths from that layout.
 
-You can run the module during collection (`--module AlibiTrace --mdest ...`). The recommended route is to collect only and parse on the workstation (§10).
+Then parse the collection on the workstation (§10).
 
 ---
 

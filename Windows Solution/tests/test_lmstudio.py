@@ -305,13 +305,6 @@ class LMStudioTests(unittest.TestCase):
         for t in rt_data["Targets"]:
             self.assertEqual(t["Category"], "Applications")
 
-        # Check module
-        module = kape_dir / "Modules/AlibiTrace_LMStudio.mkape"
-        self.assertTrue(module.exists())
-        mod_data = yaml.safe_load(module.read_text(encoding="utf-8"))
-        self.assertEqual(mod_data["Category"], "AlibiTrace")
-        self.assertIn("--app lmstudio", mod_data["Processors"][0]["CommandLine"])
-
     def test_scan_cli_with_lmstudio(self):
         scan_out = self.root / "scan_out"
         code = main([
