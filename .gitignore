@@ -14,6 +14,17 @@ out/
 eval/runs/
 **/eval/runs/
 
+# Prompt-risk training: third-party datasets and the venv are rebuilt by parser/training/
+parser/training/data/raw/
+parser/training/data/dataset.jsonl
+parser/training/data/extra_labeled.jsonl
+# prompts from real cases, used only to check false positives: evidence, never committed or trained on
+parser/training/data/real_eval.jsonl
+parser/training/runs/
+# the fine-tuned transformer is too large for git (GitHub refuses files over 100 MB); share it separately
+parser/alibitrace/prompt_risk_transformer/
+.venv-train/
+
 # Python
 __pycache__/
 *.pyc

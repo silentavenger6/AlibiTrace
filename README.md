@@ -51,6 +51,10 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
 
 ## 5. Start the web UI
 1. Run `python -m alibitrace ui` (from the `parser` folder, or `alibitrace ui` after installing, see Part B).
+   To score prompts with the more accurate transformer classifier instead, run
+   `powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1`. It keeps the extra packages in a local
+   `parser\.venv`, not in your global Python, and needs the model folder `parser\alibitrace\prompt_risk_transformer\`
+   (not in git, see [parser/training/README.md](parser/training/README.md)).
 
    ![Starting the UI](docs/images/image-2.png)
 2. Upload the zipped evidence (or `VeryEvilActivity.zip`).

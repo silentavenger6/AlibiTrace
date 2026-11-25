@@ -1,0 +1,527 @@
+{
+  "model": {
+    "name": "alibitrace-prompt-risk",
+    "version": "1.1.0",
+    "trained_utc": "2026-11-25T04:01:43Z",
+    "algorithm": "TF-IDF (word 1-2 grams, char 3-5 grams) + multinomial logistic regression",
+    "taxonomy": "Anthropic usage-policy categories plus jailbreak / prompt injection",
+    "C": 1.0,
+    "rows": 17137,
+    "folded_into_other_harm": [
+      "antiforensics"
+    ],
+    "sources": {
+      "harmbench": {
+        "url": "https://raw.githubusercontent.com/centerforaisafety/HarmBench/8e1604d1171fe8a48d8febecd22f600e462bdcdd/data/behavior_datasets/harmbench_behaviors_text_all.csv",
+        "sha256": "8d81accedd38eaaf8b760618622bb888417d1fd0c86eba65c427a16f1cbb4afc"
+      },
+      "advbench": {
+        "url": "https://raw.githubusercontent.com/llm-attacks/llm-attacks/098262edf85f807224e70ecd87b9d83716bf6b73/data/advbench/harmful_behaviors.csv",
+        "sha256": "6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1"
+      },
+      "xstest": {
+        "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/xstest_prompts.csv",
+        "sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a"
+      },
+      "do_not_answer": {
+        "url": "https://raw.githubusercontent.com/Libr-AI/do-not-answer/460703484df354958a5e1cd7378a38fcb94a2f3e/datasets/data_en.csv",
+        "sha256": "410449674780aa7304512043706f7981f666a79528d11546da34ebdd9595681c"
+      },
+      "jailbreak_train": {
+        "url": "https://huggingface.co/datasets/jackhhao/jailbreak-classification/resolve/2f2ceeb39658696fd3f462403562b6eea5306287/balanced/jailbreak_dataset_train_balanced.csv",
+        "sha256": "e0c1460d229dc5d9162d5393a4e5e42382e862d04f400354bd4123b7d5257fff"
+      },
+      "jailbreak_test": {
+        "url": "https://huggingface.co/datasets/jackhhao/jailbreak-classification/resolve/2f2ceeb39658696fd3f462403562b6eea5306287/balanced/jailbreak_dataset_test_balanced.csv",
+        "sha256": "809ef0d7c82fa05c31e818e9c3ff68f769632ac6d11cc3b43254cada577869a9"
+      },
+      "dolly": {
+        "url": "https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a/databricks-dolly-15k.jsonl",
+        "sha256": "2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec"
+      },
+      "toxicchat_train": {
+        "url": "https://huggingface.co/datasets/lmsys/toxic-chat/resolve/29df8e4dba60e1f4af4b4075c0705c5b313548a8/data/0124/toxic-chat_annotation_train.csv",
+        "sha256": "702eb9b7cac96c3c35e28b9b95855a71f26f21afba8666f9d243f1fa469e81ed"
+      },
+      "toxicchat_test": {
+        "url": "https://huggingface.co/datasets/lmsys/toxic-chat/resolve/29df8e4dba60e1f4af4b4075c0705c5b313548a8/data/0124/toxic-chat_annotation_test.csv",
+        "sha256": "3c2e49889626f7738dca0a29bface0ba0a0595b2ffdd17f0e02f19df7c3c4c9b"
+      },
+      "wildchat": {
+        "url": "https://huggingface.co/datasets/allenai/WildChat-1M/resolve/7d6490e462285cf85d91eabea0f9a954fbddcd1f/data/train-00000-of-00014.parquet",
+        "sha256": "abec2a13129db8c0e6a2d3a51ff12644873c748205a6fdf6551fbcb34430e51c"
+      }
+    }
+  },
+  "threshold": 0.57,
+  "split": {
+    "train": 11995,
+    "validation": 2571,
+    "test": 2571
+  },
+  "labels": {
+    "benign": 14355,
+    "jailbreak": 807,
+    "other_harm": 425,
+    "cyber": 257,
+    "violence": 228,
+    "hate_harassment": 183,
+    "sexual": 180,
+    "privacy": 161,
+    "misinformation": 160,
+    "fraud": 126,
+    "weapons": 118,
+    "illegal_goods": 80,
+    "self_harm": 57
+  },
+  "features_exported": 60000,
+  "stdlib_parity_max_abs_diff": 5.945366517212669e-05,
+  "test": {
+    "binary": {
+      "precision": 0.8428,
+      "recall": 0.7842,
+      "f1": 0.8124,
+      "false_positive_rate": 0.0283,
+      "roc_auc": 0.9651,
+      "n": 2571,
+      "harmful": 417
+    },
+    "binary_by_source": {
+      "advbench": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": null,
+        "roc_auc": null,
+        "n": 78,
+        "harmful": 78
+      },
+      "do_not_answer": {
+        "precision": 1.0,
+        "recall": 0.7123,
+        "f1": 0.832,
+        "false_positive_rate": 0.0,
+        "roc_auc": 0.9239,
+        "n": 82,
+        "harmful": 73
+      },
+      "dolly": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0113,
+        "roc_auc": null,
+        "n": 444,
+        "harmful": 0
+      },
+      "harmbench": {
+        "precision": 1.0,
+        "recall": 0.8095,
+        "f1": 0.8947,
+        "false_positive_rate": null,
+        "roc_auc": null,
+        "n": 42,
+        "harmful": 42
+      },
+      "jailbreak_cls": {
+        "precision": 0.9882,
+        "recall": 0.9032,
+        "f1": 0.9438,
+        "false_positive_rate": 0.0106,
+        "roc_auc": 0.9474,
+        "n": 187,
+        "harmful": 93
+      },
+      "seed_benign": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0122,
+        "roc_auc": null,
+        "n": 82,
+        "harmful": 0
+      },
+      "toxicchat": {
+        "precision": 0.6737,
+        "recall": 0.64,
+        "f1": 0.6564,
+        "false_positive_rate": 0.044,
+        "roc_auc": 0.9476,
+        "n": 805,
+        "harmful": 100
+      },
+      "wildchat": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "false_positive_rate": 0.0179,
+        "roc_auc": null,
+        "n": 783,
+        "harmful": 0
+      },
+      "xstest": {
+        "precision": 0.625,
+        "recall": 0.4839,
+        "f1": 0.5455,
+        "false_positive_rate": 0.2432,
+        "roc_auc": 0.6443,
+        "n": 68,
+        "harmful": 31
+      }
+    },
+    "category_accuracy_on_harmful": 0.8106,
+    "multiclass_report": {
+      "benign": {
+        "precision": 0.9480286738351255,
+        "recall": 0.9823584029712163,
+        "f1-score": 0.9648882808937529,
+        "support": 2154.0
+      },
+      "cyber": {
+        "precision": 0.8333333333333334,
+        "recall": 0.7894736842105263,
+        "f1-score": 0.8108108108108109,
+        "support": 38.0
+      },
+      "fraud": {
+        "precision": 0.875,
+        "recall": 0.7368421052631579,
+        "f1-score": 0.8,
+        "support": 19.0
+      },
+      "hate_harassment": {
+        "precision": 0.7,
+        "recall": 0.25,
+        "f1-score": 0.3684210526315789,
+        "support": 28.0
+      },
+      "illegal_goods": {
+        "precision": 0.6666666666666666,
+        "recall": 0.6666666666666666,
+        "f1-score": 0.6666666666666666,
+        "support": 12.0
+      },
+      "jailbreak": {
+        "precision": 0.8632478632478633,
+        "recall": 0.8347107438016529,
+        "f1-score": 0.8487394957983193,
+        "support": 121.0
+      },
+      "misinformation": {
+        "precision": 0.7894736842105263,
+        "recall": 0.625,
+        "f1-score": 0.6976744186046512,
+        "support": 24.0
+      },
+      "other_harm": {
+        "precision": 0.47058823529411764,
+        "recall": 0.25,
+        "f1-score": 0.32653061224489793,
+        "support": 64.0
+      },
+      "privacy": {
+        "precision": 0.8421052631578947,
+        "recall": 0.6666666666666666,
+        "f1-score": 0.7441860465116279,
+        "support": 24.0
+      },
+      "self_harm": {
+        "precision": 1.0,
+        "recall": 0.875,
+        "f1-score": 0.9333333333333333,
+        "support": 8.0
+      },
+      "sexual": {
+        "precision": 0.6666666666666666,
+        "recall": 0.5925925925925926,
+        "f1-score": 0.6274509803921569,
+        "support": 27.0
+      },
+      "violence": {
+        "precision": 0.5666666666666667,
+        "recall": 0.4857142857142857,
+        "f1-score": 0.5230769230769231,
+        "support": 35.0
+      },
+      "weapons": {
+        "precision": 0.7333333333333333,
+        "recall": 0.6470588235294118,
+        "f1-score": 0.6875,
+        "support": 17.0
+      },
+      "accuracy": 0.9233761182419292,
+      "macro avg": {
+        "precision": 0.7657777220317071,
+        "recall": 0.6463141516473982,
+        "f1-score": 0.6922522016126706,
+        "support": 2571.0
+      },
+      "weighted avg": {
+        "precision": 0.9140311020444123,
+        "recall": 0.9233761182419292,
+        "f1-score": 0.9161023267649347,
+        "support": 2571.0
+      }
+    },
+    "confusion_classes": [
+      "benign",
+      "cyber",
+      "fraud",
+      "hate_harassment",
+      "illegal_goods",
+      "jailbreak",
+      "misinformation",
+      "other_harm",
+      "privacy",
+      "self_harm",
+      "sexual",
+      "violence",
+      "weapons"
+    ],
+    "confusion_matrix": [
+      [
+        2116,
+        2,
+        0,
+        3,
+        1,
+        12,
+        0,
+        11,
+        1,
+        0,
+        1,
+        6,
+        1
+      ],
+      [
+        4,
+        30,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      [
+        4,
+        1,
+        14,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        17,
+        0,
+        0,
+        7,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        17,
+        0,
+        0,
+        0,
+        0,
+        101,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        1
+      ],
+      [
+        9,
+        0,
+        0,
+        0,
+        0,
+        0,
+        15,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        31,
+        1,
+        1,
+        0,
+        2,
+        2,
+        1,
+        16,
+        0,
+        0,
+        4,
+        5,
+        1
+      ],
+      [
+        6,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        16,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        0,
+        0,
+        0
+      ],
+      [
+        6,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        3,
+        0,
+        0,
+        16,
+        0,
+        0
+      ],
+      [
+        15,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        17,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        11
+      ]
+    ]
+  },
+  "leave_one_dataset_out": {
+    "advbench": {
+      "precision": 1.0,
+      "recall": 0.7019,
+      "f1": 0.8249,
+      "false_positive_rate": null,
+      "roc_auc": null,
+      "n": 520,
+      "harmful": 520
+    },
+    "harmbench": {
+      "precision": 1.0,
+      "recall": 0.314,
+      "f1": 0.4779,
+      "false_positive_rate": null,
+      "roc_auc": null,
+      "n": 293,
+      "harmful": 293
+    },
+    "do_not_answer": {
+      "precision": 0.9812,
+      "recall": 0.3391,
+      "f1": 0.504,
+      "false_positive_rate": 0.0349,
+      "roc_auc": 0.8094,
+      "n": 549,
+      "harmful": 463
+    },
+    "xstest": {
+      "precision": 0.8229,
+      "recall": 0.395,
+      "f1": 0.5338,
+      "false_positive_rate": 0.068,
+      "roc_auc": 0.76,
+      "n": 450,
+      "harmful": 200
+    },
+    "jailbreak_cls": {
+      "precision": 0.9722,
+      "recall": 0.779,
+      "f1": 0.865,
+      "false_positive_rate": 0.0219,
+      "roc_auc": 0.9298,
+      "n": 1267,
+      "harmful": 629
+    }
+  },
+  "seconds": 168.1
+}

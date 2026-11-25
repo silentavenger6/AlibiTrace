@@ -216,6 +216,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         models = identify_models(records)
         from .keywords import find_keywords
         keywords = find_keywords(records)
+        from .prompt_risk import scan_prompts
+        prompt_risk = scan_prompts(records)
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))
 
@@ -257,6 +259,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             "gaps": gaps,
             "models": models,
             "keywords": keywords,
+            "prompt_risk": prompt_risk,
             **ctx.summary,
             "warnings": ctx.warnings,
         }

@@ -1,0 +1,11 @@
+# Fine-tuning and exporting the transformer prompt classifier (training/train_transformer.py).
+# PyTorch with CUDA 12.8 (needed for RTX 50-series / Blackwell GPUs) comes from PyTorch's own index:
+#   .venv-train\Scripts\pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+#   .venv-train\Scripts\pip install -r training\requirements-transformer.txt
+-r requirements.txt
+transformers==4.57.6
+tokenizers==0.22.2
+sentencepiece==0.2.3
+protobuf==7.36.2
+onnx==1.23.2
+onnxruntime-gpu==1.22.0   # GPU scoring for analysis; the parser itself uses the CPU build (pip install -e .[ml])

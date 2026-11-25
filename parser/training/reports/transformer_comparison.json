@@ -1,0 +1,94 @@
+{
+  "linear": {
+    "val_auc": 0.9881,
+    "val_recall_at_2fpr": 0.9051
+  },
+  "microsoft/deberta-v3-base": {
+    "best_epoch": 4,
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 1.3988,
+        "seconds": 145,
+        "val_auc": 0.9957,
+        "val_threshold": 0.76,
+        "val_recall_at_2fpr": 0.9747
+      },
+      {
+        "epoch": 2,
+        "loss": 0.6497,
+        "seconds": 149,
+        "val_auc": 0.998,
+        "val_threshold": 0.19,
+        "val_recall_at_2fpr": 0.9842
+      },
+      {
+        "epoch": 3,
+        "loss": 0.3324,
+        "seconds": 407,
+        "val_auc": 0.9989,
+        "val_threshold": 0.06,
+        "val_recall_at_2fpr": 0.9873
+      },
+      {
+        "epoch": 4,
+        "loss": 0.1712,
+        "seconds": 215,
+        "val_auc": 0.9991,
+        "val_threshold": 0.06,
+        "val_recall_at_2fpr": 0.9905
+      }
+    ],
+    "minutes": 15.7,
+    "val_auc": 0.9991,
+    "val_recall_at_2fpr": 0.9905,
+    "ensemble_with_linear": {
+      "val_auc": 0.9979,
+      "val_recall_at_2fpr": 0.9905
+    }
+  },
+  "answerdotai/ModernBERT-base": {
+    "best_epoch": 3,
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 0.9272,
+        "seconds": 88,
+        "val_auc": 0.995,
+        "val_threshold": 0.66,
+        "val_recall_at_2fpr": 0.9335
+      },
+      {
+        "epoch": 2,
+        "loss": 0.2929,
+        "seconds": 84,
+        "val_auc": 0.9957,
+        "val_threshold": 0.42,
+        "val_recall_at_2fpr": 0.9494
+      },
+      {
+        "epoch": 3,
+        "loss": 0.0788,
+        "seconds": 90,
+        "val_auc": 0.9968,
+        "val_threshold": 0.15,
+        "val_recall_at_2fpr": 0.9873
+      },
+      {
+        "epoch": 4,
+        "loss": 0.0096,
+        "seconds": 86,
+        "val_auc": 0.9969,
+        "val_threshold": 0.06,
+        "val_recall_at_2fpr": 0.9778
+      }
+    ],
+    "minutes": 5.9,
+    "val_auc": 0.9968,
+    "val_recall_at_2fpr": 0.9873,
+    "ensemble_with_linear": {
+      "val_auc": 0.9966,
+      "val_recall_at_2fpr": 0.9778
+    }
+  }
+}

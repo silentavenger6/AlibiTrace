@@ -557,6 +557,9 @@ details.thinking[open] .think-preview { visibility: hidden; }
 .kw-examples { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .kw-examples li { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--surface-2); }
 .kw-examples li.click { cursor: pointer; }
+.kw-examples .pr-copies { list-style: none; margin: 4px 0 0; padding: 0; }
+.kw-examples .pr-copies li { border: 0; padding: 2px 0; background: none; }
+.kw-examples .pr-copies li.click:hover { text-decoration: underline; }
 .kw-examples li.click:hover { border-color: var(--accent); }
 .kw-ex-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; margin-bottom: 4px; }
 .kw-snippet { font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }

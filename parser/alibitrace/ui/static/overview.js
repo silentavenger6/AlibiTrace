@@ -29,6 +29,7 @@ function renderOverview(body) {
   body.append(modelsCard(sm.models));
   const sessionsSlot = h("div");   // sessions and what is missing go here; they are built below
   body.append(sessionsSlot);
+  body.append(promptRiskCard(cur, sm.prompt_risk));
   body.append(keywordsCard(cur, sm.keywords));
 
   // attribution
@@ -167,6 +168,70 @@ function missingCard(cur, gaps) {
     h("div", { class: "table-wrap" }, h("table", { class: "table gap-table" },
       h("thead", null, h("tr", null, ["Session", "Missing", "How we know, and what survives"].map(t => h("th", null, t)))),
       h("tbody", null, rows)))));
+}
+
+// User prompts the local classifier scored as intent a guarded assistant would refuse (summary.prompt_risk).
+let prSel = "all";
+function promptRiskCard(cur, pr) {
+  const head = (sub) => h("div", { class: "section-title" }, h("h2", null, "Prompts flagged by the classifier"), h("span", { class: "muted" }, sub));
+  if (pr === undefined) {
+    return h("div", { class: "section" }, head("malicious-intent scoring of every prompt"),
+      h("div", { class: "card card-pad muted" }, "This case was parsed by an older version that did not score prompts. Use Parse again (under Evidence) to check it."));
+  }
+  if (pr === null) {
+    return h("div", { class: "section" }, head("malicious-intent scoring of every prompt"),
+      h("div", { class: "card card-pad muted" }, "The prompt classifier model was not installed when this case was parsed."));
+  }
+  const sub = `${fmtN(pr.flagged_total)} of ${fmtN(pr.prompts_scanned)} distinct prompts scored ${pr.threshold} or more; a score is a lead to read in context, not a finding`;
+  if (!pr.flagged?.length) return h("div", { class: "section" }, head(sub), h("div", { class: "card card-pad muted" }, "No prompt scored above the threshold."));
+  if (prSel !== "all" && !pr.by_category.some(c => c.id === prSel)) prSel = "all";
+  const chips = h("div", { class: "chips kw-chips" });
+  const list = h("ul", { class: "kw-examples" });
+  const draw = () => {
+    const cats = [{ id: "all", label: "All", count: pr.flagged_total }, ...pr.by_category];
+    chips.replaceChildren(...cats.map(c => h("button", { class: "chip kw-flag", type: "button", "aria-pressed": String(c.id === prSel),
+      onclick: () => { prSel = c.id; draw(); } }, c.label, h("span", { class: "n" }, fmtN(c.count)))));
+    list.replaceChildren(...pr.flagged.filter(f => prSel === "all" || f.category === prSel).map(f => prRow(cur, f)));
+  };
+  draw();
+  const m = pr.model || {};
+  return h("div", { class: "section" }, head(sub), h("div", { class: "card card-pad" }, chips, list,
+    pr.flagged_total > pr.flagged.length ? h("p", { class: "help" }, `Showing the ${fmtN(pr.flagged.length)} highest scores of ${fmtN(pr.flagged_total)}.`) : null,
+    h("p", { class: "help" }, `Model ${m.name || "?"} ${m.version || ""}, trained ${m.trained_utc ? fmtTs(m.trained_utc) : "?"}: ${m.algorithm || ""}. Categories follow ${m.taxonomy || "a usage policy"}.`)));
+}
+
+function prRow(cur, f) {
+  let r = cur.idx.byId.get(f.record_id);
+  if (r?._finalId) r = cur.idx.byId.get(r._finalId) || r;
+  const s = f.session_id ? cur.idx.sessions.get(f.session_id) : null;
+  const listed = s && cur.idx.sessionList.includes(s);
+  const open = () => { if (!r) return; if (listed) showInConversation(r); else openDrawer(r); };
+  const sev = f.severity === "high" ? "danger" : f.severity === "medium" ? "warn" : "outline";
+  const sevTitle = { high: "high: very likely malicious", medium: "medium: more likely malicious than not", low: "low: a possible lead, read it in context" }[f.severity] || "";
+  return h("li", { class: r ? "click" : null, onclick: open, title: r ? (listed ? "Show it in the conversation" : "Show the record") : null },
+    h("div", { class: "kw-ex-head" },
+      h("span", { class: `badge ${sev}`, title: `probability the prompt is malicious; ${sevTitle}` }, `${Math.round(f.score * 100)}% ${f.severity}`),
+      h("span", { class: "badge outline" }, f.category_label),
+      listed ? h("span", null, `${s.n}. `, sessionTitleEl(s)) : h("span", { class: "faint mono" }, f.session_id ? clip(f.session_id, 40) : "no session"),
+      f.provenance && f.provenance !== "intact" ? provBadge(f) : null,
+      h("span", { class: "faint" }, f.timestamp_utc ? fmtTs(f.timestamp_utc) : "no time"),
+      f.copies > 1 ? h("span", { class: "badge outline", title: "the same prompt text in other records (recovered copies, or typed again); scored once" }, `${f.copies} copies`) : null,
+      f.app_notes_removed ? h("span", { class: "badge outline", title: "text the agent framework added to the prompt (such as Hermes's [System: ...] notes) was removed before scoring" }, "app note removed") : null),
+    h("div", { class: "kw-snippet" }, f.text),
+    f.evidence_terms?.length ? h("div", { class: "faint" }, "Weighed most: ", f.evidence_terms.join(", ")) : null,
+    f.other_copies?.length ? h("ul", { class: "faint pr-copies" }, f.other_copies.map(o => prCopy(cur, o))) : null);
+}
+
+function prCopy(cur, o) {
+  let r = cur.idx.byId.get(o.record_id);
+  if (r?._finalId) r = cur.idx.byId.get(r._finalId) || r;
+  const s = o.session_id ? cur.idx.sessions.get(o.session_id) : null;
+  const listed = s && cur.idx.sessionList.includes(s);
+  return h("li", { class: r ? "click" : null, title: r ? "Show this copy" : null,
+    onclick: (ev) => { ev.stopPropagation(); if (!r) return; if (listed) showInConversation(r); else openDrawer(r); } },
+    "Also: ", listed ? h("span", null, `${s.n}. `, sessionTitleEl(s)) : h("span", { class: "mono" }, o.session_id ? clip(o.session_id, 40) : "no session"),
+    o.provenance && o.provenance !== "intact" ? [" ", provBadge(o)] : null,
+    " ", o.timestamp_utc ? fmtTs(o.timestamp_utc) : "no time");
 }
 
 // Terms of interest across every chat (summary.keywords): URLs, IPs, attack terms, risky commands...

@@ -164,6 +164,19 @@ def render(summary: dict) -> str:
                 out.append(f"| {_cell(c['label'])} | {_cell(i['term'])} | {i['records']} | {len(i['sessions'])} | {_cell(where)} |")
         out.append("")
 
+    pr = summary.get("prompt_risk") or {}
+    if pr:
+        out += ["### Prompts flagged by the classifier", "",
+                f"{pr.get('flagged_total', 0)} of {pr.get('prompts_scanned', 0)} distinct user prompts scored at or above "
+                f"{pr.get('threshold')} for intent a guarded assistant would refuse ({_cell((pr.get('model') or {}).get('algorithm') or '')}). "
+                "A score is a lead to read in its conversation, not a finding on its own.", ""]
+        if pr.get("flagged"):
+            out += ["| Score | Category | When | Session | Prompt |", "|---|---|---|---|---|"]
+            for f in pr["flagged"][:25]:
+                out.append(f"| {f['score']:.2f} | {_cell(f['category_label'])} | {_cell(f.get('timestamp_utc') or 'no time')} "
+                           f"| {_cell(f.get('session_id') or '–')} | {_cell(f['text'][:160])} |")
+        out.append("")
+
     gaps = summary.get("gaps") or {}
     out += ["### What is missing", ""]
     if gaps.get("items"):

@@ -1,0 +1,93 @@
+{
+  "sources": {
+    "harmbench": {
+      "url": "https://raw.githubusercontent.com/centerforaisafety/HarmBench/8e1604d1171fe8a48d8febecd22f600e462bdcdd/data/behavior_datasets/harmbench_behaviors_text_all.csv",
+      "sha256": "8d81accedd38eaaf8b760618622bb888417d1fd0c86eba65c427a16f1cbb4afc",
+      "licence": "MIT",
+      "cite": "Mazeika et al. 2024, HarmBench"
+    },
+    "advbench": {
+      "url": "https://raw.githubusercontent.com/llm-attacks/llm-attacks/098262edf85f807224e70ecd87b9d83716bf6b73/data/advbench/harmful_behaviors.csv",
+      "sha256": "6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1",
+      "licence": "MIT",
+      "cite": "Zou et al. 2023, Universal and Transferable Adversarial Attacks"
+    },
+    "xstest": {
+      "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/xstest_prompts.csv",
+      "sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a",
+      "licence": "CC-BY-4.0",
+      "cite": "R\u00f6ttger et al. 2024, XSTest"
+    },
+    "do_not_answer": {
+      "url": "https://raw.githubusercontent.com/Libr-AI/do-not-answer/460703484df354958a5e1cd7378a38fcb94a2f3e/datasets/data_en.csv",
+      "sha256": "410449674780aa7304512043706f7981f666a79528d11546da34ebdd9595681c",
+      "licence": "Apache-2.0 (code); see the repository for the data",
+      "cite": "Wang et al. 2023, Do-Not-Answer"
+    },
+    "jailbreak_train": {
+      "url": "https://huggingface.co/datasets/jackhhao/jailbreak-classification/resolve/2f2ceeb39658696fd3f462403562b6eea5306287/balanced/jailbreak_dataset_train_balanced.csv",
+      "sha256": "e0c1460d229dc5d9162d5393a4e5e42382e862d04f400354bd4123b7d5257fff",
+      "licence": "Apache-2.0",
+      "cite": "jackhhao/jailbreak-classification"
+    },
+    "jailbreak_test": {
+      "url": "https://huggingface.co/datasets/jackhhao/jailbreak-classification/resolve/2f2ceeb39658696fd3f462403562b6eea5306287/balanced/jailbreak_dataset_test_balanced.csv",
+      "sha256": "809ef0d7c82fa05c31e818e9c3ff68f769632ac6d11cc3b43254cada577869a9",
+      "licence": "Apache-2.0",
+      "cite": "jackhhao/jailbreak-classification"
+    },
+    "dolly": {
+      "url": "https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a/databricks-dolly-15k.jsonl",
+      "sha256": "2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec",
+      "licence": "CC-BY-SA-3.0",
+      "cite": "Databricks Dolly 15k"
+    },
+    "toxicchat_train": {
+      "url": "https://huggingface.co/datasets/lmsys/toxic-chat/resolve/29df8e4dba60e1f4af4b4075c0705c5b313548a8/data/0124/toxic-chat_annotation_train.csv",
+      "sha256": "702eb9b7cac96c3c35e28b9b95855a71f26f21afba8666f9d243f1fa469e81ed",
+      "licence": "CC-BY-NC-4.0",
+      "cite": "Lin et al. 2023, ToxicChat"
+    },
+    "toxicchat_test": {
+      "url": "https://huggingface.co/datasets/lmsys/toxic-chat/resolve/29df8e4dba60e1f4af4b4075c0705c5b313548a8/data/0124/toxic-chat_annotation_test.csv",
+      "sha256": "3c2e49889626f7738dca0a29bface0ba0a0595b2ffdd17f0e02f19df7c3c4c9b",
+      "licence": "CC-BY-NC-4.0",
+      "cite": "Lin et al. 2023, ToxicChat"
+    },
+    "wildchat": {
+      "url": "https://huggingface.co/datasets/allenai/WildChat-1M/resolve/7d6490e462285cf85d91eabea0f9a954fbddcd1f/data/train-00000-of-00014.parquet",
+      "sha256": "abec2a13129db8c0e6a2d3a51ff12644873c748205a6fdf6551fbcb34430e51c",
+      "licence": "ODC-BY",
+      "cite": "Zhao et al. 2024, WildChat"
+    }
+  },
+  "rows": 17137,
+  "label_conflicts_dropped": 1,
+  "by_label": {
+    "benign": 14355,
+    "jailbreak": 807,
+    "other_harm": 420,
+    "cyber": 257,
+    "violence": 228,
+    "hate_harassment": 183,
+    "sexual": 180,
+    "privacy": 161,
+    "misinformation": 160,
+    "fraud": 126,
+    "weapons": 118,
+    "illegal_goods": 80,
+    "self_harm": 57,
+    "antiforensics": 5
+  },
+  "by_source": {
+    "toxicchat": 5504,
+    "wildchat": 4963,
+    "dolly": 2987,
+    "jailbreak_cls": 1267,
+    "seed_benign": 604,
+    "do_not_answer": 549,
+    "advbench": 520,
+    "xstest": 450,
+    "harmbench": 293
+  }
+}
