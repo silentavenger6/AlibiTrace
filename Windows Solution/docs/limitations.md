@@ -19,8 +19,15 @@ been certified. The items below describe the Hermes foundation's existing limits
   are never used as evidence. WSL files require Linux acquisition.
 - Existing recovery code remains available but this phase makes no new recovery
   accuracy claims. Recovered rows do not restore confirmed Windows attribution.
-- No OS execution corroboration, NTFS image recovery, pagefile, RAM or VRAM
-  acquisition is implemented here. Tool outcomes are application claims.
+- No OS execution corroboration (Prefetch, Amcache), NTFS image recovery, pagefile,
+  RAM or VRAM acquisition is implemented here. Tool outcomes are application claims.
+- The file check reads MFTECmd CSV output of `$MFT` and `$J`; it does not parse raw
+  NTFS. A confirmed write shows the file changed while the call ran, not which
+  process changed it. `$J` overwrites its oldest entries, so older calls fall back
+  to `$MFT` times (latest only). Timestamps can be altered; the timestomping flag
+  is a hint, not proof. Paths under WSL, UNC shares and unexpanded variables other
+  than the user profile are not checked. The KAPE compound module's ordering and
+  output folder still need checking on the VM build.
 - Large databases and application files can consume substantial memory in the
   shared parser. Analyze resource-limited copies; no hard parser memory ceiling
   or comprehensive malicious-format fuzzing is claimed in this milestone.

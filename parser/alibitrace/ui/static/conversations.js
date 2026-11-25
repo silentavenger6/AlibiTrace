@@ -285,7 +285,7 @@ function resultView(text) {
 function callItem(r) {
   const idx = state.cur.idx;
   const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
-  const ops = r.tool_call_id ? idx.fileOps.get(key(r.session_id, r.tool_call_id)) || [] : [];
+  const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id) || [];
   const status = res?.tool_status || r.tool_status;
   const el = h("article", { class: `item call${r.provenance !== "intact" ? " not-intact" : ""}`, id: "rec-" + r.record_id });
   el.append(h("div", { class: "item-head" },
@@ -297,10 +297,7 @@ function callItem(r) {
     r._n != null ? h("span", { class: "faint" }, `#${r._n}`) : h("span", { class: "badge outline" }, "compaction copy"),
     h("span", { class: "actions" }, inspectBtn(r))));
   el.append(...argsView(r));
-  if (ops.length) {
-    el.append(h("ul", { class: "files" }, ops.map(f => h("li", null, `${f.extra?.operation || "access"} ${f.content}`,
-      f.extra?.file_times?.mtime ? h("span", { class: "faint" }, ` · file modified ${fmtTs(f.extra.file_times.mtime)}`) : null))));
-  }
+  if (ops.length) el.append(diskChecks(ops, recordLink));
   if (r.attribution === "autonomous" && r.proximate_trigger_id) {
     const trig = idx.byId.get(r.proximate_trigger_id);
     el.append(h("div", { class: "why" }, "Chosen after reading:", recordLink(r.proximate_trigger_id, trig ? summarize(trig, 100) : null)));

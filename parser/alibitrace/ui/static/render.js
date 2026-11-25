@@ -268,8 +268,8 @@ function buildIndex(records) {
       const k = key(r.session_id, r.tool_call_id), cur = idx.results.get(k);
       if (!cur || (isReplay(cur) && !isReplay(r))) idx.results.set(k, r);
     }
-    if (r.artifact_type === "file_operation" && r.tool_call_id) {
-      const k = key(r.session_id, r.tool_call_id);
+    if (r.artifact_type === "file_operation" && (r.tool_call_id || r.extra?.call_record_id)) {
+      const k = r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.extra.call_record_id;
       if (!idx.fileOps.has(k)) idx.fileOps.set(k, []);
       idx.fileOps.get(k).push(r);
     }

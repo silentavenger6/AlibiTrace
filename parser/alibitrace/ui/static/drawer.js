@@ -53,8 +53,40 @@ function openDrawer(r, push = false, back = false) {
     parts.push(sec("Arguments", longText(args && typeof args === "object" ? JSON.stringify(args, null, 2) : r.tool_args ?? "(none stored)", "code", 50000)));
     const res = r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
     if (res) parts.push(sec(`Output · ${res.tool_status || "result"}`, longText(res.tool_result, "out", 50000), h("div", { class: "row more" }, recordLink(res.record_id, "Open the output record"))));
-    const ops = r.tool_call_id ? idx.fileOps.get(key(r.session_id, r.tool_call_id)) : null;
-    if (ops?.length) parts.push(sec("Files", h("ul", { class: "files" }, ops.map(o => h("li", null, recordLink(o.record_id, `${o.extra?.operation} ${o.content}`))))));
+    const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id);
+    if (ops?.length) parts.push(sec("Files", diskChecks(ops, recordLink)));
+  } else if (r.artifact_type === "file_operation") {
+    const e = r.extra || {};
+    const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id))
+      : r.extra?.call_record_id ? idx.byId.get(r.extra.call_record_id) : null;
+    if (call) parts.push(sec("Tool call", recordLink(call.record_id)));
+    const ft = e.file_times || {};
+    const v = diskVerdict(r);
+    parts.push(sec("Disk check", DISK_PANEL.has(v) ? diskPanel(r, true) : diskRow(r, true), kv([
+      ["Path", h("span", { class: "mono" }, e.resolved_path || r.content)],
+      ["As written by the agent", e.resolved_path ? h("span", { class: "mono" }, e.path || r.content) : null],
+      ["Resolved", e.path_resolution || null],
+      ["How it was found", (e.detection || []).map(d => ({ tool_arguments: "the tool's own arguments", command: "parsed from the command or code", time_window: "changed on disk while the call ran" })[d] || d).join("; ")],
+      ["Why not checked", e.on_disk_reason || null],
+      ["Size on disk", e.file_size != null ? bytes(e.file_size) : null],
+      ["Size the agent wrote", e.expected_size != null ? bytes(e.expected_size) : null],
+      ["Created", ft.crtime ? fmtTs(ft.crtime) : null],
+      ["Modified", ft.mtime ? fmtTs(ft.mtime) : null],
+      ["Changed (metadata)", ft.ctime ? fmtTs(ft.ctime) : null],
+      ["Accessed", ft.atime ? fmtTs(ft.atime) : null],
+      ["Call ran", e.call_window_utc ? `${fmtTs(e.call_window_utc[0])} \u2013 ${fmtTs(e.call_window_utc[1], false)}` : null],
+      ["Change journal ($J)", e.journal ? (e.journal.starts_utc
+        ? `${e.journal.covered ? "covers this action" : "does not reach back to this action"} (${fmtTs(e.journal.starts_utc)} \u2013 ${fmtTs(e.journal.ends_utc)})`
+        : "no $J for this volume; $MFT times only") : null],
+      ["$J during the call", e.journal?.during?.length ? h("ul", { class: "files" }, e.journal.during.map(d =>
+        h("li", null, `${fmtTs(d.time_utc, false)} ${d.kind} (${(d.reasons || []).join(", ")})`))) : null],
+      ["Created ($FILE_NAME)", e.file_times_exact?.fn_crtime ? fmtTs(e.file_times_exact.fn_crtime) : null],
+      ["Timestamp warnings", (e.timestamp_flags || []).length ? e.timestamp_flags.map(x => ({ si_before_fn: "$STANDARD_INFORMATION created before $FILE_NAME created (possible timestomping)", usec_zeros: "zero sub-second timestamps" })[x] || x).join("; ") : null],
+      ["Deleted $MFT entry", e.mft_deleted_entry ? `created ${fmtTs(e.mft_deleted_entry.crtime)}, last modified ${fmtTs(e.mft_deleted_entry.mtime)}` : null],
+      ["Files in this group", e.group_count ? h("ul", { class: "files" }, (e.group_sample || []).map(p => h("li", null, p)),
+        e.group_count > (e.group_sample || []).length ? h("li", { class: "faint" }, `\u2026 and ${fmtN(e.group_count - e.group_sample.length)} more`) : null) : null],
+      ["Note", r.notes || null],
+    ])));
   } else if (r.artifact_type === "tool_result") {
     const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id)) : null;
     if (call) parts.push(sec("Produced by", recordLink(call.record_id)));

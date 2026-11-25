@@ -51,6 +51,40 @@ is recorded only as `extra.candidate_instruction_id`, with
 `extra.attribution_status=inferred_candidate`. It does not become a confirmed
 originating instruction or proof of authorization. See `docs/evidence_schema.md`.
 
+## File check: agent file writes against NTFS
+
+Each file an agent's tool call wrote, deleted or ran a command on is checked
+against the NTFS metadata of the evidence host, like the Linux bodyfile check:
+
+- `$MFT` gives each file's state at collection (path, size, `$STANDARD_INFORMATION`
+  and `$FILE_NAME` times). A created time earlier in `$STANDARD_INFORMATION` than in
+  `$FILE_NAME` is flagged as possible timestomping.
+- `$J` (the USN change journal) gives the history. A write during the call is
+  **confirmed** even if the file changed again later, and every later change is
+  listed. If the journal reaches back before the call and shows no write during it,
+  the verdict is **not changed**. If the journal starts after the call (it is a fixed
+  size and overwrites its oldest entries), only the `$MFT` times are used and the
+  UI says so.
+
+The parser reads MFTECmd's CSV output, not raw NTFS. Collect `$MFT` and `$J` with
+the `AlibiTrace_FileSystem` target and run MFTECmd on them, either with the
+`AlibiTrace_FileSystem` compound module or by hand:
+
+```powershell
+.\MFTECmd.exe -f 'E:\Evidence\Collection\C\$MFT' --csv E:\Evidence\Collection\alibitrace\fs
+```
+
+```powershell
+.\MFTECmd.exe -f 'E:\Evidence\Collection\C\$Extend\$J' --csv E:\Evidence\Collection\alibitrace\fs
+```
+
+CSVs are recognised by their header row wherever they are: in the collection (so
+they travel in the zip uploaded to the web UI), in folders given with
+`--fs-evidence <dir>`, or in KAPE's `<mdest>\FileSystem` next to the AlibiTrace
+module output. Only the paths the agent's calls name and the files changed while
+a call ran are kept in memory. `summary.json` lists the CSVs with their SHA-256
+and the journal's time coverage per volume.
+
 ## Tests and packaging
 
 ```powershell

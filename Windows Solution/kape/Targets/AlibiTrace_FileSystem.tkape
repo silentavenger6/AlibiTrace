@@ -1,0 +1,21 @@
+Description: NTFS $MFT and $J (USN change journal) for the AlibiTrace Windows file check
+Author: AlibiTrace
+Version: 1.0
+Id: 5d837f19-b131-4ce2-8f1a-b7b4eb18eec7
+RecreateDirectories: true
+Targets:
+    -
+        Name: $MFT
+        Category: FileSystem
+        Path: $MFT.tkape
+        Comment: "Master File Table: every file's path and times at collection"
+    -
+        Name: $J
+        Category: FileSystem
+        Path: $J.tkape
+        Comment: "USN change journal: the create, write, rename and delete history"
+# Documentation
+# Compound target: uses KAPE's standard $MFT and $J targets (install them with kape.exe --sync).
+# Both are read from the raw volume, so KAPE must run as Administrator.
+# Plan for the size: $MFT is often several hundred MB to over 1 GB.
+# The collection time is the end of the history $J can show; its first entry is the start.

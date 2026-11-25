@@ -564,3 +564,33 @@ details.thinking[open] .think-preview { visibility: hidden; }
 @media (max-width: 640px) { .kw-when { margin-left: 0; } }
 
 .links .linkish + .linkish { margin-left: 14px; }
+
+/* Disk check: tool-call file claims set against the bodyfile (diskcheck.js) */
+.dc-wrap { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.disk-check { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; font-size: 12.5px; background: var(--surface); }
+.disk-check .dc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; font-weight: 600; }
+.disk-check.warn .dc-head { background: var(--warn-bg); color: var(--warn); }
+.disk-check.danger .dc-head { background: var(--danger-bg); color: var(--danger); }
+.disk-check .dc-head .dc-path { font-weight: 400; color: var(--text); }
+.dc-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); }
+.dc-grid > div { padding: 5px 10px; border-top: 1px solid var(--border); }
+.dc-grid .k { color: var(--faint); }
+.dc-grid .val { font-family: var(--mono); }
+.dc-grid .val.diff { color: var(--warn); font-weight: 600; }
+.dc-foot { padding: 7px 10px; border-top: 1px solid var(--border); color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.dc-event { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.dc-later { flex-basis: 100%; color: var(--muted); }
+.dc-outside { text-decoration: underline dotted; cursor: help; }
+.dc-rows { display: flex; flex-direction: column; gap: 4px; }
+.dc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.dc-path { font-family: var(--mono); min-width: 0; overflow-wrap: anywhere; }
+.dc-row .dc-path { flex: 1 1 240px; }
+.dc-row .dc-files { flex-basis: 100%; }
+.dc-row .dc-files summary { cursor: pointer; color: var(--accent-text); }
+.dc-warn { color: var(--warn); font-weight: 600; }
+.verdict { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; padding: 1px 7px; border-radius: var(--radius-sm); white-space: nowrap; }
+.verdict.ok { background: var(--ok-bg); color: var(--ok); }
+.verdict.warn { background: var(--warn-bg); color: var(--warn); }
+.verdict.danger { background: var(--danger-bg); color: var(--danger); }
+.verdict.neutral { background: var(--surface-3); color: var(--muted); }
+.drawer-section > .disk-check, .drawer-section > .dc-row { margin-bottom: 10px; }
