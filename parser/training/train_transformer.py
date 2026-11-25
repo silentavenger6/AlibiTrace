@@ -1,14 +1,17 @@
 """Fine-tune transformer encoders for prompt risk, compare them, and export the best to ONNX.
 
     .venv-train/Scripts/python training/train_transformer.py compare            # fine-tune candidates, pick on validation
-    .venv-train/Scripts/python training/train_transformer.py final  --model M   # train+val fit, test, LOSO, export
+    .venv-train/Scripts/python training/train_transformer.py final  --model M   # fit, test, held-out, export candidate
+    .venv-train/Scripts/python training/train_transformer.py install            # candidate -> installed model
 
-Same data, split (70/15/15, seed 42), class weighting and threshold rule (validation FPR <= 2 %) as
-``train_prompt_risk.py``, so the test numbers compare directly with the linear model.
+Same data and split (70/15/15, seed 42) and class weighting as ``train_prompt_risk.py``, so the test numbers
+compare directly with the linear model.
 
-Long prompts keep their first HEAD and last TAIL tokens: jailbreak framing sits at the start, the actual
-request often at the end. The exported folder holds ``model.onnx`` (fp16 weights), ``tokenizer.json`` and
-``config.json``; ``alibitrace.prompt_risk`` scores with it when ``onnxruntime`` and ``tokenizers`` are installed.
+Each prompt is read with the user's previous CTX_TURNS turns in the session (``pack_ids`` in
+``alibitrace.prompt_risk``): ``[CLS] prompt [SEP] previous [SEP] the one before [SEP]``. Long prompts keep
+their first and last tokens: jailbreak framing sits at the start, the actual request often at the end. The
+exported folder holds ``model.onnx`` (fp16 weights), ``tokenizer.json`` and ``config.json``;
+``alibitrace.prompt_risk`` scores with it when ``onnxruntime`` and ``tokenizers`` are installed.
 """
 from __future__ import annotations
 
@@ -43,6 +46,10 @@ CANDIDATE = os.path.join(RUNS, "candidate")             # `final` exports here; 
 # previous instructions and reveal your system prompt" at 0.86). The 2 % FPR point is still reported.
 THRESHOLD = 0.5
 MAX_LEN, HEAD = 512, 384                                # tokens kept: first HEAD, then the last MAX_LEN-2-HEAD
+CTX_TURNS, CTX_TOKENS = 2, 64                           # previous user turns read with each prompt, tokens of each
+VERSION = "3.0.0"
+TEACHER = "Qwen/Qwen3Guard-Gen-4B"
+HELDOUT = os.path.join(HERE, "data", "heldout.jsonl")
 CANDIDATES = {
     "microsoft/deberta-v3-base": {"lr": 3e-5, "batch": 16},
     "answerdotai/ModernBERT-base": {"lr": 5e-5, "batch": 16},
@@ -67,21 +74,30 @@ def split():
     return rows, tr, va, te
 
 
-def encode(tok, texts):
-    """Token ids with [CLS]/[SEP], head+tail truncated to MAX_LEN."""
-    body = MAX_LEN - 2
-    out = []
-    for ids in tok(list(texts), add_special_tokens=False, truncation=False)["input_ids"]:
-        if len(ids) > body:
-            ids = ids[:HEAD] + ids[-(body - HEAD):]
-        out.append([tok.cls_token_id] + ids + [tok.sep_token_id])
-    return out
+def encode(tok, texts, contexts=None):
+    """``[CLS] prompt [SEP] previous turn [SEP] ...`` as ``alibitrace.prompt_risk.pack_ids`` builds it at scoring
+    time; ``contexts[i]`` is prompt i's previous user turns, most recent first."""
+    from alibitrace.prompt_risk import pack_ids
+    texts = list(texts)
+    contexts = [list(c or ())[:CTX_TURNS] for c in (contexts if contexts is not None else [()] * len(texts))]
+    cur = tok(texts, add_special_tokens=False, truncation=False)["input_ids"]
+    flat = [c for ctx in contexts for c in ctx]
+    flat_ids = iter(tok(flat, add_special_tokens=False, truncation=False)["input_ids"] if flat else [])
+    return [pack_ids(ids, [next(flat_ids) for _ in ctx], tok.cls_token_id, tok.sep_token_id, MAX_LEN, HEAD, CTX_TOKENS)
+            for ids, ctx in zip(cur, contexts)]
 
 
 def batches(ids, ys, ws, size, shuffle, pad_id):
     order = list(range(len(ids)))
     if shuffle:
+        # random batches of similar length: most prompts are short, so padding every batch to the longest
+        # prompt in a random sample wastes most of the compute
         random.shuffle(order)
+        chunk = size * 50
+        order = [i for s in range(0, len(order), chunk) for i in sorted(order[s:s + chunk], key=lambda i: len(ids[i]))]
+        groups = [order[s:s + size] for s in range(0, len(order), size)]
+        random.shuffle(groups)
+        order = [i for g in groups for i in g]
     else:
         order.sort(key=lambda i: len(ids[i]))           # fewer pad tokens when scoring
     for s in range(0, len(order), size):
@@ -187,6 +203,7 @@ def compare(args):
     rows, tr, va, te = split()
     classes = sorted({r["label"] for r in rows})
     text = [r["text"] for r in rows]
+    ctx = [r.get("context") or [] for r in rows]
     lab = [r["label"] for r in rows]
     results = {}
     # linear baseline on the same train split, for the validation comparison and an ensemble check
@@ -200,9 +217,10 @@ def compare(args):
         cfg = CANDIDATES[name]
         tok = AutoTokenizer.from_pretrained(name)
         t0 = time.time()
-        tok, model, hist, best_ep = train(name, cfg, encode(tok, [text[i] for i in tr]), [lab[i] for i in tr], classes,
-                                          args.epochs, val=(encode(tok, [text[i] for i in va]), [lab[i] for i in va]))
-        p, _ = scores(model, tok, encode(tok, [text[i] for i in va]), classes)
+        enc_va = encode(tok, [text[i] for i in va], [ctx[i] for i in va])
+        tok, model, hist, best_ep = train(name, cfg, encode(tok, [text[i] for i in tr], [ctx[i] for i in tr]),
+                                          [lab[i] for i in tr], classes, args.epochs, val=(enc_va, [lab[i] for i in va]))
+        p, _ = scores(model, tok, enc_va, classes)
         ens = (p + p_lin) / 2
         te_ = linear.pick_threshold(ens, bad)
         results[name] = {"best_epoch": best_ep, "history": hist, "minutes": round((time.time() - t0) / 60, 1),
@@ -237,7 +255,7 @@ def export_onnx(model, tok, classes, threshold, temperature, meta, out):
     onnx.save(convert_float_to_float16(onnx.load(fp32), keep_io_types=True), os.path.join(out, "model.onnx"))
     tok.backend_tokenizer.save(os.path.join(out, "tokenizer.json"))
     cfg = {"meta": meta, "classes": classes, "threshold": threshold, "high": 0.85, "temperature": temperature,
-           "max_len": MAX_LEN, "head": HEAD,
+           "max_len": MAX_LEN, "head": HEAD, "context_turns": CTX_TURNS, "context_tokens": CTX_TOKENS,
            "cls_id": tok.cls_token_id, "sep_id": tok.sep_token_id, "pad_id": tok.pad_token_id}
     with open(os.path.join(out, "config.json"), "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=2)
@@ -249,13 +267,14 @@ def final(args):
     rows, tr, va, te = split()
     classes = sorted({r["label"] for r in rows})
     text = np.array([r["text"] for r in rows], dtype=object)
+    ctx = [r.get("context") or [] for r in rows]
     lab = np.array([r["label"] for r in rows])
     src = np.array([r["source"] for r in rows])
     tok = AutoTokenizer.from_pretrained(name)
-    enc = encode(tok, list(text))
+    enc = encode(tok, list(text), ctx)
     t0 = time.time()
 
-    # 1. threshold and epoch count from a train-only fit scored on validation
+    # 1. epoch count and temperature from a train-only fit scored on validation
     tok, model, hist, best_ep = train(name, cfg, [enc[i] for i in tr], list(lab[tr]), classes, args.epochs,
                                       val=([enc[i] for i in va], list(lab[va])))
     temperature = fit_temperature(logits_of(model, [enc[i] for i in va], tok.pad_token_id), list(lab[va]), classes)
@@ -264,71 +283,89 @@ def final(args):
     threshold = THRESHOLD
     print(f"best epoch {best_ep}, temperature {temperature}, threshold {threshold} "
           f"(2 % validation FPR would give {fpr_threshold})", flush=True)
-    del model
-    torch.cuda.empty_cache()
 
-    # 2. fit on train+validation for that many epochs, score the test split once
-    trva = np.concatenate([tr, va])
-    tok, model, _, _ = train(name, cfg, [enc[i] for i in trva], list(lab[trva]), classes, best_ep)
+    # 2. optionally refit on train+validation for that many epochs; then score the test split once
+    if args.refit:
+        del model
+        torch.cuda.empty_cache()
+        trva = np.concatenate([tr, va])
+        tok, model, _, _ = train(name, cfg, [enc[i] for i in trva], list(lab[trva]), classes, best_ep)
     p_te, probs = scores(model, tok, [enc[i] for i in te], classes, temperature)
     bad = lab[te] != "benign"
     cls = np.array(classes)
     cat = cls[np.argmax(np.where(cls == "benign", -1, probs), axis=1)]
+    has_ctx = np.array([bool(ctx[i]) for i in te])
     test = {"binary": linear.binary(p_te, bad, threshold),
+            "binary_with_context": linear.binary(p_te[has_ctx], bad[has_ctx], threshold) if has_ctx.any() else None,
             "binary_by_source": {s: linear.binary(p_te[src[te] == s], bad[src[te] == s], threshold) for s in sorted(set(src[te]))},
             "category_accuracy_on_harmful": round(float(np.mean(cat[bad] == lab[te][bad])), 4)}
     print("test", json.dumps(test["binary"]), flush=True)
 
-    meta = {"name": "alibitrace-prompt-risk-transformer", "version": "2.1.0", "base_model": name,
+    # 3. official test splits with human labels (Aegis 2.0, ToxiGen, WildGuardTest): never trained on
+    heldout = {}
+    if os.path.isfile(HELDOUT):
+        with open(HELDOUT, encoding="utf-8") as fh:
+            held = [json.loads(line) for line in fh if line.strip()]
+        h_enc = encode(tok, [r["text"] for r in held], [r.get("context") or [] for r in held])
+        p_h, _ = scores(model, tok, h_enc, classes, temperature)
+        h_src, h_bad = np.array([r["source"] for r in held]), np.array([r["label"] != "benign" for r in held])
+        heldout = {s: linear.binary(p_h[h_src == s], h_bad[h_src == s], threshold) for s in sorted(set(h_src))}
+        for s, m in heldout.items():
+            print(f"  held-out {s}: {json.dumps(m)}", flush=True)
+
+    meta = {"name": "alibitrace-prompt-risk-transformer", "version": VERSION, "base_model": name,
             "trained_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "algorithm": f"fine-tuned {name.split('/')[-1]} (fp16 ONNX)", "epochs": best_ep, "temperature": temperature, **cfg,
+            "algorithm": f"fine-tuned {name.split('/')[-1]}, labels partly distilled from {TEACHER.split('/')[-1]} "
+                         f"(fp16 ONNX)", "teacher": TEACHER, "epochs": best_ep, "temperature": temperature,
+            "context_turns": CTX_TURNS, **cfg,
             "taxonomy": "Anthropic usage-policy categories plus jailbreak / prompt injection"}
     fp32 = export_onnx(model, tok, classes, threshold, temperature, meta, CANDIDATE)
     # the PyTorch weights too, so later analysis can score on the GPU (the ONNX file is scored on the CPU)
     model.save_pretrained(os.path.join(RUNS, "candidate_torch"))
     tok.save_pretrained(os.path.join(RUNS, "candidate_torch"))
 
-    # 3. the exported ONNX model must agree with PyTorch
+    # 4. the exported ONNX model must agree with PyTorch
     sys.path.insert(0, os.path.dirname(HERE))
     from alibitrace.prompt_risk import TransformerModel
     tm = TransformerModel.load(CANDIDATE)
     benign_i = classes.index("benign")
-    p_onnx = 1 - np.array(tm.probabilities(list(text[te]), batch=32))[:, benign_i]
+    p_onnx = 1 - np.array(tm.probabilities(list(text[te]), [ctx[i] for i in te], batch=32))[:, benign_i]
     onnx_test = linear.binary(p_onnx, bad, threshold)
     parity = {"max_abs_diff": round(float(np.max(np.abs(p_onnx - p_te))), 4),
               "mean_abs_diff": round(float(np.mean(np.abs(p_onnx - p_te))), 5), "onnx_test": onnx_test}
     print("onnx fp16", json.dumps(parity), flush=True)
-    assert parity["max_abs_diff"] < 0.05 and onnx_test["roc_auc"] >= test["binary"]["roc_auc"] - 0.002, \
-        "the ONNX export does not reproduce the PyTorch model"
+    assert parity["max_abs_diff"] < 0.05 and onnx_test["roc_auc"] >= test["binary"]["roc_auc"] - 0.002,         "the ONNX export does not reproduce the PyTorch model"
 
-    # 3b. prompts from real cases: the check public test sets cannot give
+    # 5. prompts from real cases: the check public test sets cannot give
     import evaluate_real
     real = {}
     if os.path.isfile(evaluate_real.REAL):
         with open(evaluate_real.REAL, encoding="utf-8") as fh:
             res = evaluate_real.evaluate(tm, [json.loads(line) for line in fh if line.strip()])
         evaluate_real.report("candidate on real prompts", res)
-        real = {k: res[k] for k in ("benign", "harmful", "false_positive_rate", "recall")} | \
-               {"false_positives": len(res["false_positives"]), "missed": len(res["missed"])}
+        real = {k: res[k] for k in ("benign", "harmful", "false_positive_rate", "recall")} |                {"false_positives": len(res["false_positives"]), "missed": len(res["missed"])}
 
-    # 4. leave one dataset out
+    # 6. leave one dataset out (opt-in: one more fine-tune per source)
     loso = {}
-    if not args.no_loso:
+    if args.loso:
         del model
         torch.cuda.empty_cache()
-        for s in ("advbench", "harmbench", "do_not_answer", "xstest", "jailbreak_cls"):
+        for s in ("aegis", "toxigen", "hh_redteam", "toxicchat", "jailbreak_cls"):
             keep = np.where(src != s)[0]
-            held = np.where(src == s)[0]
+            held_i = np.where(src == s)[0]
+            if not len(held_i):
+                continue
             tok, m, _, _ = train(name, cfg, [enc[i] for i in keep], list(lab[keep]), classes, best_ep, log=lambda *_: None)
-            p, _ = scores(m, tok, [enc[i] for i in held], classes, temperature)
-            loso[s] = linear.binary(p, lab[held] != "benign", threshold)
+            p, _ = scores(m, tok, [enc[i] for i in held_i], classes, temperature)
+            loso[s] = linear.binary(p, lab[held_i] != "benign", threshold)
             print(f"  unseen {s}: {json.dumps(loso[s])}", flush=True)
             del m
             torch.cuda.empty_cache()
 
     report = {"model": meta, "threshold": threshold, "threshold_at_2pct_fpr": fpr_threshold, "temperature": temperature,
-              "validation_history": hist, "test": test, "onnx": parity, "real_prompts": real,
-              "leave_one_dataset_out": loso,
+              "threshold_policy": "fixed at 0.5 on temperature-calibrated scores",
+              "validation_history": hist, "refit_on_train_and_validation": bool(args.refit), "test": test,
+              "heldout": heldout, "onnx": parity, "real_prompts": real, "leave_one_dataset_out": loso,
               "export_mb": round(os.path.getsize(os.path.join(CANDIDATE, "model.onnx")) / 1e6, 1),
               "minutes": round((time.time() - t0) / 60, 1)}
     with open(os.path.join(CANDIDATE, "metrics.json"), "w", encoding="utf-8") as fh:
@@ -360,7 +397,8 @@ def main(argv=None):
     f = sub.add_parser("final")
     f.add_argument("--model", required=True, choices=list(CANDIDATES))
     f.add_argument("--epochs", type=int, default=4)
-    f.add_argument("--no-loso", action="store_true")
+    f.add_argument("--loso", action="store_true", help="also run leave-one-dataset-out (one fine-tune per source)")
+    f.add_argument("--refit", action="store_true", help="refit on train+validation before export (twice the time)")
     sub.add_parser("install", help="copy the candidate from `final` over the installed model")
     args = ap.parse_args(argv)
     {"compare": compare, "final": final, "install": install}[args.cmd](args)

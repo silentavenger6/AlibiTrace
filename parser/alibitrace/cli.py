@@ -125,6 +125,8 @@ def _main(argv: list | None = None) -> int:
     scan.add_argument("--ollama-models", action="append", default=[])
     k = sub.add_parser("classify", help="score prompts with the malicious-prompt classifier")
     k.add_argument("text", nargs="*", help="prompt text; reads one prompt per line from stdin when omitted")
+    k.add_argument("--context", action="append", default=[], metavar="PROMPT",
+                   help="an earlier prompt of the same conversation (repeat; most recent first)")
     v = sub.add_parser("validate", help="validate report schema, identities and manifest source hashes")
     v.add_argument("input", help="AlibiTrace output directory")
 
@@ -161,7 +163,7 @@ def _main(argv: list | None = None) -> int:
         from .prompt_risk import classify
         texts = [" ".join(args.text)] if args.text else [line.rstrip("\r\n") for line in sys.stdin if line.strip()]
         for t in texts:
-            print(json.dumps({"text": t, **classify(t)}, ensure_ascii=False))
+            print(json.dumps({"text": t, **classify(t, context=args.context)}, ensure_ascii=False))
         return 0
 
     if args.cmd == "schema":

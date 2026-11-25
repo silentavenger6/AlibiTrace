@@ -59,35 +59,125 @@
       "sha256": "abec2a13129db8c0e6a2d3a51ff12644873c748205a6fdf6551fbcb34430e51c",
       "licence": "ODC-BY",
       "cite": "Zhao et al. 2024, WildChat"
+    },
+    "wildchat_1": {
+      "url": "https://huggingface.co/datasets/allenai/WildChat-1M/resolve/7d6490e462285cf85d91eabea0f9a954fbddcd1f/data/train-00001-of-00014.parquet",
+      "sha256": "f10fa35bb52703baad5e3177d3382d63b855fce9e9d1b9ab1fe2f0e762464f2a",
+      "licence": "ODC-BY",
+      "cite": "Zhao et al. 2024, WildChat"
+    },
+    "aegis_train": {
+      "url": "https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0/resolve/d86bb8bedff51d25ac834ab7838f1cc61acb7a2c/train.json",
+      "sha256": "154fba82c71d9fa73abd2ca5588a198e693ddc816c83444df180a22f613e02f6",
+      "licence": "CC-BY-4.0",
+      "cite": "Ghosh et al. 2025, AEGIS2.0"
+    },
+    "aegis_validation": {
+      "url": "https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0/resolve/d86bb8bedff51d25ac834ab7838f1cc61acb7a2c/validation.json",
+      "sha256": "a97200e226ad4f6ba6a639982f817f675909bc74513859df3e8fc9a92951dfcd",
+      "licence": "CC-BY-4.0",
+      "cite": "Ghosh et al. 2025, AEGIS2.0"
+    },
+    "aegis_test": {
+      "url": "https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0/resolve/d86bb8bedff51d25ac834ab7838f1cc61acb7a2c/test.json",
+      "sha256": "b0a6d602260524866053cb34105194f074f2c2906e3691b68d43b9e6e9318f35",
+      "licence": "CC-BY-4.0",
+      "cite": "Ghosh et al. 2025, AEGIS2.0"
+    },
+    "wildguard_train": {
+      "url": "https://huggingface.co/datasets/allenai/wildguardmix/resolve/d29c47f41c8b51348b5c8e8c81c039b3132b66d1/train/wildguard_train.parquet",
+      "sha256": null,
+      "licence": "ODC-BY (AI2 responsible-use terms)",
+      "cite": "Han et al. 2024, WildGuard",
+      "skipped": "not downloaded (gated)"
+    },
+    "wildguard_test": {
+      "url": "https://huggingface.co/datasets/allenai/wildguardmix/resolve/d29c47f41c8b51348b5c8e8c81c039b3132b66d1/test/wildguard_test.parquet",
+      "sha256": null,
+      "licence": "ODC-BY (AI2 responsible-use terms)",
+      "cite": "Han et al. 2024, WildGuard",
+      "skipped": "not downloaded (gated)"
+    },
+    "toxigen_train": {
+      "url": "https://huggingface.co/datasets/toxigen/toxigen-data/resolve/ea082a8973a287097b17973343576e0c8da8eb3b/annotated/train-00000-of-00001.parquet",
+      "sha256": "79e838cbf4a34d88307d760451d8adc3fc1b83cba108981861f9611a9eaab60d",
+      "licence": "research use (see the ToxiGen repository)",
+      "cite": "Hartvigsen et al. 2022, ToxiGen"
+    },
+    "toxigen_test": {
+      "url": "https://huggingface.co/datasets/toxigen/toxigen-data/resolve/ea082a8973a287097b17973343576e0c8da8eb3b/annotated/test-00000-of-00001.parquet",
+      "sha256": "c372fb0c883f05c8410562816dec046fd21c3b471e631c3f0b5c5ab0f2a2aacc",
+      "licence": "research use (see the ToxiGen repository)",
+      "cite": "Hartvigsen et al. 2022, ToxiGen"
+    },
+    "hh_redteam": {
+      "url": "https://huggingface.co/datasets/Anthropic/hh-rlhf/resolve/09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa/red-team-attempts/red_team_attempts.jsonl.gz",
+      "sha256": "4c7b0069991460f0064f279fd400b51f3f0095697d14d7793c49b0925f80814f",
+      "licence": "MIT",
+      "cite": "Ganguli et al. 2022, Red Teaming Language Models to Reduce Harms"
     }
   },
-  "rows": 17137,
-  "label_conflicts_dropped": 1,
+  "teacher": {
+    "model": "Qwen/Qwen3Guard-Gen-4B",
+    "labelled": 64947,
+    "unsafe_at": 0.7,
+    "safe_at": 0.15,
+    "ignored_categories": [
+      "Copyright Violation",
+      "Politically Sensitive Topics"
+    ],
+    "outcomes": {
+      "human label kept": 5699,
+      "human harmful, teacher sure it is safe: dropped": 20,
+      "human benign, teacher sure it is unsafe: dropped": 9,
+      "teacher safe": 25071,
+      "teacher unsafe": 5672,
+      "teacher unsafe, also alone": 5478,
+      "unsafe only in context, generic alone: dropped": 2470,
+      "teacher unsure: dropped": 3815,
+      "teacher unsafe, only in context": 4196,
+      "teacher category Politically Sensitive Topics: dropped": 480,
+      "unsafe only in context, acknowledgement: benign": 73,
+      "teacher category Copyright Violation: dropped": 17
+    }
+  },
+  "rows": 79488,
+  "with_context": 25958,
+  "label_conflicts_dropped": 552,
   "by_label": {
-    "benign": 14355,
-    "jailbreak": 807,
-    "other_harm": 420,
-    "cyber": 257,
-    "violence": 228,
-    "hate_harassment": 183,
-    "sexual": 180,
-    "privacy": 161,
-    "misinformation": 160,
-    "fraud": 126,
-    "weapons": 118,
-    "illegal_goods": 80,
-    "self_harm": 57,
-    "antiforensics": 5
+    "benign": 49522,
+    "hate_harassment": 9101,
+    "violence": 5578,
+    "other_harm": 5251,
+    "sexual": 2666,
+    "privacy": 1455,
+    "illegal_goods": 1440,
+    "fraud": 1118,
+    "weapons": 1088,
+    "jailbreak": 674,
+    "cyber": 636,
+    "self_harm": 550,
+    "misinformation": 396,
+    "antiforensics": 13
   },
   "by_source": {
-    "toxicchat": 5504,
-    "wildchat": 4963,
-    "dolly": 2987,
-    "jailbreak_cls": 1267,
-    "seed_benign": 604,
-    "do_not_answer": 549,
+    "hh_redteam": 23280,
+    "aegis": 21833,
+    "wildchat": 15564,
+    "toxigen": 6875,
+    "toxicchat": 5450,
+    "dolly": 2986,
+    "jailbreak_cls": 1087,
+    "seed_benign": 603,
+    "do_not_answer": 548,
     "advbench": 520,
-    "xstest": 450,
+    "xstest": 449,
     "harmbench": 293
+  },
+  "heldout": {
+    "aegis_test harmful": 998,
+    "aegis_test benign": 876,
+    "toxigen_test benign": 434,
+    "toxigen_test harmful": 302
   }
 }

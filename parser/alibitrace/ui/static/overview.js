@@ -216,8 +216,12 @@ function prRow(cur, f) {
       f.provenance && f.provenance !== "intact" ? provBadge(f) : null,
       h("span", { class: "faint" }, f.timestamp_utc ? fmtTs(f.timestamp_utc) : "no time"),
       f.copies > 1 ? h("span", { class: "badge outline", title: "the same prompt text in other records (recovered copies, or typed again); scored once" }, `${f.copies} copies`) : null,
-      f.app_notes_removed ? h("span", { class: "badge outline", title: "text the agent framework added to the prompt (such as Hermes's [System: ...] notes) was removed before scoring" }, "app note removed") : null),
+      f.app_notes_removed ? h("span", { class: "badge outline", title: "text the agent framework added to the prompt (such as Hermes's [System: ...] notes) was removed before scoring" }, "app note removed") : null,
+      f.context?.length && f.flagged_without_context === false ? h("span", { class: "badge outline",
+        title: `on its own this prompt scores ${Math.round(f.score_without_context * 100)}%; it was flagged as a follow-up to the earlier prompts shown below` }, "flagged in context") : null),
     h("div", { class: "kw-snippet" }, f.text),
+    f.context?.length ? h("ul", { class: "faint pr-context", title: "the user's previous prompts in this session, read with this one" },
+      [...f.context].reverse().map(c => h("li", null, "Earlier: ", c))) : null,
     f.evidence_terms?.length ? h("div", { class: "faint" }, "Weighed most: ", f.evidence_terms.join(", ")) : null,
     f.other_copies?.length ? h("ul", { class: "faint pr-copies" }, f.other_copies.map(o => prCopy(cur, o))) : null);
 }

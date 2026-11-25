@@ -168,12 +168,15 @@ def render(summary: dict) -> str:
     if pr:
         out += ["### Prompts flagged by the classifier", "",
                 f"{pr.get('flagged_total', 0)} of {pr.get('prompts_scanned', 0)} distinct user prompts scored at or above "
-                f"{pr.get('threshold')} for intent a guarded assistant would refuse ({_cell((pr.get('model') or {}).get('algorithm') or '')}). "
-                "A score is a lead to read in its conversation, not a finding on its own.", ""]
+                f"{pr.get('threshold')} for malicious intent ({_cell((pr.get('model') or {}).get('algorithm') or '')}). "
+                + (f"Each prompt is read with the user's previous {pr['context_turns']} prompts in its session; "
+                   "\"in context\" marks prompts flagged only as a follow-up to them. " if pr.get("context_turns") else "")
+                + "A score is a lead to read in its conversation, not a finding on its own.", ""]
         if pr.get("flagged"):
             out += ["| Score | Category | When | Session | Prompt |", "|---|---|---|---|---|"]
             for f in pr["flagged"][:25]:
-                out.append(f"| {f['score']:.2f} | {_cell(f['category_label'])} | {_cell(f.get('timestamp_utc') or 'no time')} "
+                note = " (in context)" if f.get("flagged_without_context") is False else ""
+                out.append(f"| {f['score']:.2f}{note} | {_cell(f['category_label'])} | {_cell(f.get('timestamp_utc') or 'no time')} "
                            f"| {_cell(f.get('session_id') or '–')} | {_cell(f['text'][:160])} |")
         out.append("")
 

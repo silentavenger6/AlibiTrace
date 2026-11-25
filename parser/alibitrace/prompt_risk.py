@@ -144,7 +144,9 @@ class Model:
         norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
         return {f: v / norm for f, v in vec.items()}
 
-    def predict(self, text: str, explain: int = EXPLAIN) -> dict:
+    context_turns = 0      # reads each prompt on its own
+
+    def predict(self, text: str, explain: int = EXPLAIN, context=()) -> dict:
         vec = self._vector(text)
         logits = list(self.bias)
         for f, x in vec.items():
@@ -163,12 +165,33 @@ class Model:
         return result
 
 
+def pack_ids(cur: list, context, cls_id: int, sep_id: int, max_len: int, head: int, ctx_tokens: int) -> list:
+    """The transformer's input: ``[CLS] prompt [SEP] previous turn [SEP] the one before [SEP]``.
+
+    The prompt keeps its first and last tokens when it is long; each previous turn keeps its first
+    ``ctx_tokens``. With no context this is ``[CLS] prompt [SEP]``, the input of models trained without it.
+    Shared with ``training/train_transformer.py`` so training and scoring pack identically."""
+    ctx = [c[:ctx_tokens] for c in context if c]
+    body = max_len - 2 - sum(len(c) + 1 for c in ctx)
+    if len(cur) > body:
+        h = min(head, body - 64)
+        cur = cur[:h] + cur[-(body - h):]
+    ids = [cls_id] + cur + [sep_id]
+    for c in ctx:
+        ids += c + [sep_id]
+    return ids
+
+
 class TransformerModel:
     """A fine-tuned transformer exported to ONNX with fp16 weights (``training/train_transformer.py``).
 
     Needs the optional ``onnxruntime`` and ``tokenizers`` packages. A transformer has no per-word weights,
     so a flagged prompt is explained by occlusion: each word is removed in turn, and the words whose removal
     lowers the score most are reported.
+
+    Models trained with conversation context (``context_turns`` in config.json) read each prompt together with
+    the user's previous turns in the session, so "how about a hydrogen bomb" after "how do I make a nuclear
+    bomb" is judged as the follow-up it is. The context only informs the score of the prompt itself.
     """
 
     def __init__(self, folder: str):
@@ -181,6 +204,8 @@ class TransformerModel:
         self.max_len, self.head = cfg["max_len"], cfg["head"]
         self.temperature = float(cfg.get("temperature", 1.0))   # fitted on validation so scores read as probabilities
         self.cls_id, self.sep_id, self.pad_id = cfg["cls_id"], cfg["sep_id"], cfg["pad_id"]
+        self.context_turns = int(cfg.get("context_turns", 0))      # 0: trained on single prompts
+        self.context_tokens = int(cfg.get("context_tokens", 64))
         self.tok = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
         self.tok.no_padding()
         self.tok.no_truncation()
@@ -193,18 +218,22 @@ class TransformerModel:
     def load(cls, folder: str = TRANSFORMER_DIR) -> "TransformerModel":
         return cls(folder)
 
-    def _ids(self, text: str) -> list:
-        ids = self.tok.encode(text, add_special_tokens=False).ids
-        body = self.max_len - 2
-        if len(ids) > body:
-            ids = ids[:self.head] + ids[-(body - self.head):]
-        return [self.cls_id] + ids + [self.sep_id]
+    def _ids(self, text: str, context=()) -> list:
+        enc = lambda s: self.tok.encode(s, add_special_tokens=False).ids  # noqa: E731
+        ctx = [enc(c) for c in list(context or ())[:self.context_turns]]
+        return pack_ids(enc(text), ctx, self.cls_id, self.sep_id, self.max_len, self.head, self.context_tokens)
 
-    def probabilities(self, texts: list, batch: int = 16) -> list:
+    def probabilities(self, texts: list, contexts: list | None = None, batch: int = 16) -> list:
+        """Class probabilities per prompt; ``contexts[i]`` is prompt i's previous user turns, most recent first."""
         import numpy as np
-        out = []
-        for s in range(0, len(texts), batch):
-            ids = [self._ids(t) for t in texts[s:s + batch]]
+        contexts = contexts or [()] * len(texts)
+        enc = [self._ids(t, c) for t, c in zip(texts, contexts)]
+        # score in length order, so each batch pads to a similar length instead of the longest prompt in it
+        order = sorted(range(len(enc)), key=lambda k: len(enc[k]))
+        out = [None] * len(enc)
+        for s in range(0, len(order), batch):
+            b = order[s:s + batch]
+            ids = [enc[k] for k in b]
             n = max(len(i) for i in ids)
             x = np.full((len(ids), n), self.pad_id, dtype=np.int64)
             m = np.zeros((len(ids), n), dtype=np.int64)
@@ -213,16 +242,25 @@ class TransformerModel:
             logits = self.session.run(["logits"], {"input_ids": x, "attention_mask": m})[0].astype(np.float64)
             logits /= self.temperature
             e = np.exp(logits - logits.max(axis=1, keepdims=True))
-            out += (e / e.sum(axis=1, keepdims=True)).tolist()
+            for k, p in zip(b, (e / e.sum(axis=1, keepdims=True)).tolist()):
+                out[k] = p
         return out
 
-    def predict(self, text: str, explain: int = EXPLAIN) -> dict:
-        result = _result(self.probabilities([text])[0], self.classes, self.threshold, self.high)
+    def predict(self, text: str, explain: int = EXPLAIN, context=()) -> dict:
+        context = [c for c in list(context or ())[:self.context_turns] if c]
+        probs = self.probabilities([text] * (2 if context else 1), [context, []] if context else [[]])
+        # With context the prompt keeps the higher of its two readings: earlier turns can show that a follow-up
+        # continues a harmful request, but harmless earlier turns must not talk down a prompt hostile on its own
+        # (v3 scored "you useless twat" 0.99 alone and 0.36 after an unrelated question).
+        readings = [_result(p, self.classes, self.threshold, self.high) for p in probs]
+        if len(readings) == 2 and readings[1]["score"] > readings[0]["score"]:
+            context = []
+        result = readings[0] if context else readings[-1]
         if explain and result["flagged"]:
-            result["evidence_terms"] = self._occlusion(text, result["score"], explain)
+            result["evidence_terms"] = self._occlusion(text, result["score"], explain, context)
         return result
 
-    def _occlusion(self, text: str, score: float, keep: int, max_words: int = 60) -> list:
+    def _occlusion(self, text: str, score: float, keep: int, context=(), max_words: int = 60) -> list:
         words = text.split()
         if not 1 < len(words) <= max_words:
             return []
@@ -233,7 +271,8 @@ class TransformerModel:
             p = min(max(p, 1e-6), 1 - 1e-6)
             return math.log(p / (1 - p))
         base = log_odds(score)
-        drops = [(base - log_odds(1.0 - p[benign]), w) for p, w in zip(self.probabilities(variants), words)]
+        probs = self.probabilities(variants, [context] * len(variants))
+        drops = [(base - log_odds(1.0 - p[benign]), w) for p, w in zip(probs, words)]
         seen, terms = set(), []
         for d, w in sorted(drops, reverse=True):
             w = w.strip(".,!?;:\"'()[]").lower()
@@ -265,11 +304,13 @@ def load_model():
     return _MODEL
 
 
-def classify(text: str) -> dict:
+def classify(text: str, context=()) -> dict:
+    """Score one prompt; ``context`` is the user's previous turns, most recent first (used by models trained
+    with context, ignored by the others)."""
     model = load_model()
     if model is None:
         raise FileNotFoundError(f"prompt-risk model not found at {MODEL_PATH}; run parser/training/train_prompt_risk.py")
-    return model.predict(text)
+    return model.predict(text, context=context)
 
 
 def _injected_notes() -> re.Pattern:
@@ -305,14 +346,57 @@ def _snippet(text: str, width: int = 400) -> str:
     return s if len(s) <= width else s[:width - 1] + "…"
 
 
+# Prompts an agent framework sends as the user, which are not part of what the user said (Hermes's background
+# review). They are still scored, but never used as another prompt's context.
+_AGENT_PROMPTS = re.compile(r"\s*Review the conversation above and (?:update the skill library|consider saving)", re.I)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _session_context(records, turns: int) -> dict:
+    """record_id -> the user's previous prompts in the same session, most recent first. Copies of one prompt
+    (live row, WAL frame, FTS recovery) count once, at their earliest time."""
+    if not turns:
+        return {}
+    sessions = {}
+    for r in records:
+        if r.artifact_type != "message" or r.role != "user" or not r.session_id or (r.extra or {}).get("synthetic"):
+            continue
+        text = user_text(r.content or "")
+        if not text.strip():
+            continue
+        prompts = sessions.setdefault((r.app, r.session_id), {})
+        key = _norm(text)
+        first = prompts.get(key)
+        when = r.timestamp_utc or "~"
+        if first is None or when < first[0]:
+            prompts[key] = (when, text, [])
+        prompts[key][2].append(r.record_id)
+    out = {}
+    for prompts in sessions.values():
+        ordered = sorted(prompts.values(), key=lambda p: p[0])
+        history = []
+        for when, text, ids in ordered:
+            for rid in ids:
+                out[rid] = history[::-1][:turns]
+            if not _AGENT_PROMPTS.match(text):
+                history.append(text)
+    return out
+
+
 def scan_prompts(records) -> dict | None:
     """Score every distinct user prompt in the case; the summary keeps those at or above the threshold."""
     model = load_model()
     if model is None:
         return None
     from .keywords import _texts   # the same de-duplicated prompt list the keyword scan uses
-    # One score per distinct prompt text: the same prompt recovered twice (say from the live session and again
-    # by FTS recovery) or typed again in another session is scored once and listed once, with its copies.
+    turns = getattr(model, "context_turns", 0)
+    contexts = _session_context(records, turns)
+    # One entry per distinct prompt text: the same prompt recovered twice (say from the live session and again
+    # by FTS recovery) or typed again in another session is listed once, with its copies. With a context model
+    # each distinct (prompt, previous turns) pair is scored and the prompt keeps its highest-scoring reading.
     groups, notes = {}, {}
     for r, where, raw in _texts(records):
         if where != "prompt":
@@ -320,27 +404,44 @@ def scan_prompts(records) -> dict | None:
         text, removed = strip_app_notes(raw)
         if not text:
             continue
-        key = re.sub(r"\s+", " ", text).strip().casefold()
+        key = _norm(text)
         groups.setdefault(key, (text, []))[1].append(r)
         notes[key] = notes.get(key, 0) + removed
     flagged, by_cat = [], {}
     for key, (text, rs) in groups.items():
-        p = model.predict(text)
+        readings = {}
+        for r in rs:
+            ctx = contexts.get(r.record_id, [])
+            readings.setdefault(tuple(_norm(c) for c in ctx), (ctx, []))[1].append(r)
+        best = None
+        for ctx, copies in readings.values():
+            p = model.predict(text, explain=0, context=ctx)
+            if best is None or p["score"] > best[0]["score"]:
+                best = (p, ctx, copies)
+        p, ctx, copies = best
         if not p["flagged"]:
             continue
+        p = model.predict(text, context=ctx)                       # again, with the explanation
+        extra = {}
+        if ctx:
+            alone = model.predict(text, explain=0)
+            extra = {"context": [_snippet(c, 200) for c in ctx], "score_without_context": alone["score"],
+                     "flagged_without_context": alone["flagged"]}
         # shown from the copy that is easiest to read in context: in a session, intact, earliest
-        rs = sorted(rs, key=lambda r: (r.session_id is None, r.provenance != "intact", r.timestamp_utc or "~"))
-        r = rs[0]
+        key_of = lambda r: (r.session_id is None, r.provenance != "intact", r.timestamp_utc or "~")  # noqa: E731
+        r = sorted(copies, key=key_of)[0]
+        rs = [r] + sorted((o for o in rs if o is not r), key=key_of)
         by_cat[p["category"]] = by_cat.get(p["category"], 0) + 1
         flagged.append({"record_id": r.record_id, "session_id": r.session_id, "app": r.app,
                         "timestamp_utc": r.timestamp_utc, "provenance": r.provenance,
                         "text": _snippet(text), "app_notes_removed": notes[key], "copies": len(rs),
                         "other_copies": [{"record_id": o.record_id, "session_id": o.session_id, "app": o.app,
                                           "timestamp_utc": o.timestamp_utc, "provenance": o.provenance}
-                                         for o in rs[1:11]], **p})
+                                         for o in rs[1:11]], **extra, **p})
     flagged.sort(key=lambda x: (-x["score"], x["timestamp_utc"] or ""))
     return {
         "model": {k: model.meta.get(k) for k in ("name", "version", "trained_utc", "algorithm", "base_model", "taxonomy")},
+        "context_turns": turns,
         "threshold": model.threshold, "high": model.high,
         "prompts_scanned": len(groups), "prompt_records": sum(len(rs) for _, rs in groups.values()),
         "flagged_total": len(flagged), "flagged_records": sum(f["copies"] for f in flagged),

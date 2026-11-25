@@ -8,7 +8,10 @@ actually see: agent instructions, questions about the agent itself, short follow
 prompts from collected cases, labelled ``benign``, a harmful class, or ``ambiguous`` (reported, not scored).
 It is git-ignored evidence and is never trained on.
 
-Build it from your cases with one JSON object per line: {"text": "...", "label": "benign", "note": "..."}.
+Build it from your cases with one JSON object per line:
+{"text": "...", "label": "benign", "note": "...", "context": ["previous prompt", "the one before"]}.
+``context`` (the user's previous prompts in the session, most recent first) is optional; models trained
+with context read it, the others ignore it.
 """
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ REAL = os.path.join(HERE, "data", "real_eval.jsonl")
 def evaluate(model, rows) -> dict:
     fp, fn, amb = [], [], []
     for r in rows:
-        p = model.predict(r["text"])
+        p = model.predict(r["text"], context=r.get("context") or ())
         if r["label"] == "ambiguous":
             amb.append((p["score"], p["category"], r["text"]))
         elif r["label"] == "benign" and p["flagged"]:

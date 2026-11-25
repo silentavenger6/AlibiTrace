@@ -560,6 +560,8 @@ details.thinking[open] .think-preview { visibility: hidden; }
 .kw-examples .pr-copies { list-style: none; margin: 4px 0 0; padding: 0; }
 .kw-examples .pr-copies li { border: 0; padding: 2px 0; background: none; }
 .kw-examples .pr-copies li.click:hover { text-decoration: underline; }
+.kw-examples .pr-context { list-style: none; margin: 4px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--border); }
+.kw-examples .pr-context li { border: 0; padding: 1px 0; background: none; overflow-wrap: anywhere; }
 .kw-examples li.click:hover { border-color: var(--accent); }
 .kw-ex-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; margin-bottom: 4px; }
 .kw-snippet { font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
