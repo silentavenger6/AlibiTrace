@@ -13,7 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest", "pyyaml"]
-# the fine-tuned transformer prompt classifier; without these the stdlib linear model is used
+# the prompt classifier (a fine-tuned transformer); without these, prompts are not scored
 ml = ["onnxruntime>=1.17", "tokenizers>=0.20", "numpy>=1.24"]
 
 [project.scripts]
@@ -23,7 +23,6 @@ alibitrace = "alibitrace.cli:main"
 include = ["alibitrace*"]
 
 [tool.setuptools.package-data]
-"alibitrace" = ["prompt_risk_model.json.gz"]
 "alibitrace.ui" = ["static/*"]
 
 [tool.pytest.ini_options]

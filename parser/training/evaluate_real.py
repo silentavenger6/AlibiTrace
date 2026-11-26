@@ -1,6 +1,6 @@
 """Score prompts from real cases (``data/real_eval.jsonl``) with an exported model and list every mistake.
 
-    .venv-train/Scripts/python training/evaluate_real.py                       # the installed models
+    .venv-train/Scripts/python training/evaluate_real.py                       # the installed model
     .venv-train/Scripts/python training/evaluate_real.py --transformer DIR     # a candidate folder
 
 Public test sets share their style with the training data, so they overstate accuracy on what examiners
@@ -10,8 +10,7 @@ It is git-ignored evidence and is never trained on.
 
 Build it from your cases with one JSON object per line:
 {"text": "...", "label": "benign", "note": "...", "context": ["previous prompt", "the one before"]}.
-``context`` (the user's previous prompts in the session, most recent first) is optional; models trained
-with context read it, the others ignore it.
+``context`` (the user's previous prompts in the session, most recent first) is optional.
 """
 from __future__ import annotations
 
@@ -58,20 +57,16 @@ def report(name, res):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--transformer", default=prompt_risk.TRANSFORMER_DIR, help="transformer folder to score with")
-    ap.add_argument("--linear", default=prompt_risk.MODEL_PATH, help="linear model file to score with")
     ap.add_argument("--json", help="also write the results here")
     args = ap.parse_args(argv)
     if not os.path.isfile(REAL):
         raise SystemExit(f"{REAL} not found; see this script's docstring")
     with open(REAL, encoding="utf-8") as fh:
         rows = [json.loads(line) for line in fh if line.strip()]
-    results = {}
-    if os.path.isfile(args.linear):
-        results["linear"] = evaluate(prompt_risk.Model.load(args.linear), rows)
-        report("linear", results["linear"])
-    if os.path.isfile(os.path.join(args.transformer, "model.onnx")):
-        results["transformer"] = evaluate(prompt_risk.TransformerModel.load(args.transformer), rows)
-        report("transformer", results["transformer"])
+    if not os.path.isfile(os.path.join(args.transformer, "model.onnx")):
+        raise SystemExit(f"no model.onnx in {args.transformer}")
+    results = {"transformer": evaluate(prompt_risk.TransformerModel.load(args.transformer), rows)}
+    report("transformer", results["transformer"])
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump({k: {m: v[m] for m in ("benign", "harmful", "false_positive_rate", "recall")} |

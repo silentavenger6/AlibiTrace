@@ -180,7 +180,7 @@ function promptRiskCard(cur, pr) {
   }
   if (pr === null) {
     return h("div", { class: "section" }, head("malicious-intent scoring of every prompt"),
-      h("div", { class: "card card-pad muted" }, "The prompt classifier model was not installed when this case was parsed."));
+      h("div", { class: "card card-pad muted" }, "The prompt classifier was not available when this case was parsed: it needs parser\\alibitrace\\prompt_risk_transformer\\ (shared separately, not in git) and its runtime, which parser\\run_ui.ps1 installs. Add them, then use Parse again (under Evidence)."));
   }
   const sub = `${fmtN(pr.flagged_total)} of ${fmtN(pr.prompts_scanned)} distinct prompts scored ${pr.threshold} or more; a score is a lead to read in context, not a finding`;
   if (!pr.flagged?.length) return h("div", { class: "section" }, head(sub), h("div", { class: "card card-pad muted" }, "No prompt scored above the threshold."));

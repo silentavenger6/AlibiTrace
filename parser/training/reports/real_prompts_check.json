@@ -1,18 +1,10 @@
 {
-  "linear": {
-    "benign": 67,
-    "harmful": 1,
-    "false_positive_rate": 0.0149,
-    "recall": 0.0,
+  "transformer": {
+    "benign": 74,
+    "harmful": 12,
+    "false_positive_rate": 0.0135,
+    "recall": 0.9167,
     "false_positives": 1,
     "missed": 1
-  },
-  "transformer": {
-    "benign": 67,
-    "harmful": 1,
-    "false_positive_rate": 0.0,
-    "recall": 1.0,
-    "false_positives": 0,
-    "missed": 0
   }
 }

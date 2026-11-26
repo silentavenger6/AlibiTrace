@@ -2,7 +2,8 @@
 # transformer prompt classifier can run without installing anything into the global Python.
 # The first run creates the environment (about 180 MB). Arguments are passed to `alibitrace ui`, e.g.:
 #   powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1 --port 8765
-# Without parser\alibitrace\prompt_risk_transformer\ the UI still works, using the linear classifier.
+# Without parser\alibitrace\prompt_risk_transformer\ (shared separately, not in git) the UI still works,
+# but prompts are not scored.
 $ErrorActionPreference = 'Stop'
 $parser = $PSScriptRoot
 $venvPython = Join-Path $parser '.venv\Scripts\python.exe'
@@ -16,7 +17,7 @@ if (-not (Test-Path $venvPython)) {
 }
 
 if (-not (Test-Path (Join-Path $parser 'alibitrace\prompt_risk_transformer\model.onnx'))) {
-    Write-Host 'Transformer model not found in parser\alibitrace\prompt_risk_transformer; prompts will be scored by the linear model.'
+    Write-Host 'Transformer model not found in parser\alibitrace\prompt_risk_transformer; prompts will not be scored. Get the folder from a teammate.'
 }
 Push-Location $parser
 try { & $venvPython -m alibitrace ui @args } finally { Pop-Location }

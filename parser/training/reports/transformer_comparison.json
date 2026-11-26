@@ -1,8 +1,4 @@
 {
-  "linear": {
-    "val_auc": 0.9881,
-    "val_recall_at_2fpr": 0.9051
-  },
   "microsoft/deberta-v3-base": {
     "best_epoch": 4,
     "history": [
@@ -41,11 +37,7 @@
     ],
     "minutes": 15.7,
     "val_auc": 0.9991,
-    "val_recall_at_2fpr": 0.9905,
-    "ensemble_with_linear": {
-      "val_auc": 0.9979,
-      "val_recall_at_2fpr": 0.9905
-    }
+    "val_recall_at_2fpr": 0.9905
   },
   "answerdotai/ModernBERT-base": {
     "best_epoch": 3,
@@ -85,10 +77,6 @@
     ],
     "minutes": 5.9,
     "val_auc": 0.9968,
-    "val_recall_at_2fpr": 0.9873,
-    "ensemble_with_linear": {
-      "val_auc": 0.9966,
-      "val_recall_at_2fpr": 0.9778
-    }
+    "val_recall_at_2fpr": 0.9873
   }
 }

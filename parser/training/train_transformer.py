@@ -4,8 +4,8 @@
     .venv-train/Scripts/python training/train_transformer.py final  --model M   # fit, test, held-out, export candidate
     .venv-train/Scripts/python training/train_transformer.py install            # candidate -> installed model
 
-Same data and split (70/15/15, seed 42) and class weighting as ``train_prompt_risk.py``, so the test numbers
-compare directly with the linear model.
+The data (``data/dataset.jsonl`` from ``build_dataset.py``) is split 70/15/15, stratified, seed 42; harmful
+classes are weighted so that together they weigh as much as benign.
 
 Each prompt is read with the user's previous CTX_TURNS turns in the session (``pack_ids`` in
 ``alibitrace.prompt_risk``): ``[CLS] prompt [SEP] previous [SEP] the one before [SEP]``. Long prompts keep
@@ -16,6 +16,7 @@ exported folder holds ``model.onnx`` (fp16 weights), ``tokenizer.json`` and ``co
 from __future__ import annotations
 
 import argparse
+import collections
 import copy
 import json
 import math
@@ -27,14 +28,12 @@ import time
 
 import numpy as np
 import torch
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import precision_recall_fscore_support, roc_auc_score
 from sklearn.model_selection import train_test_split
-from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-import train_prompt_risk as linear  # noqa: E402
 
 REPORTS = os.path.join(HERE, "reports")
 RUNS = os.path.join(HERE, "runs")                       # checkpoints, git-ignored
@@ -58,6 +57,52 @@ CANDIDATES = {
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
+DATASET = os.path.join(HERE, "data", "dataset.jsonl")
+MIN_CLASS = 20          # smaller classes are folded into other_harm
+MAX_FPR = 0.02          # the reported "recall at 2 % false positives" operating point
+
+
+def load():
+    with open(DATASET, encoding="utf-8") as fh:
+        rows = [json.loads(line) for line in fh]
+    counts = collections.Counter(r["label"] for r in rows)
+    folded = sorted(k for k, n in counts.items() if n < MIN_CLASS and k != "benign")
+    for r in rows:
+        if r["label"] in folded:
+            r["label"] = "other_harm"
+    return rows, folded
+
+
+def weights(labels):
+    """Benign keeps weight 1; harmful classes share the benign total, each in proportion to sqrt(size)."""
+    counts = collections.Counter(labels)
+    benign = counts["benign"]
+    harm = {k: n for k, n in counts.items() if k != "benign"}
+    root = {k: n ** 0.5 for k, n in harm.items()}
+    per = {k: benign * (root[k] / sum(root.values())) / n for k, n in harm.items()}
+    per["benign"] = 1.0
+    return np.array([per[y] for y in labels])
+
+
+def pick_threshold(scores, is_bad):
+    """The lowest threshold (to 0.01) whose false-positive rate is at most MAX_FPR (0.99 if none is)."""
+    best = 0.99
+    for t in np.arange(0.99, 0.005, -0.01):
+        if float(np.mean(scores[~is_bad] >= t)) > MAX_FPR:
+            break
+        best = float(t)
+    return round(best, 2)
+
+
+def binary(scores, is_bad, t):
+    pred = scores >= t
+    p, r, f, _ = precision_recall_fscore_support(is_bad, pred, average="binary", zero_division=0)
+    return {"precision": round(float(p), 4), "recall": round(float(r), 4), "f1": round(float(f), 4),
+            "false_positive_rate": round(float(np.mean(pred[~is_bad])), 4) if (~is_bad).any() else None,
+            "roc_auc": round(float(roc_auc_score(is_bad, scores)), 4) if 0 < is_bad.sum() < len(is_bad) else None,
+            "n": int(len(is_bad)), "harmful": int(is_bad.sum())}
+
+
 def seed_all(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -66,7 +111,7 @@ def seed_all(seed=42):
 
 
 def split():
-    rows, folded = linear.load()
+    rows, folded = load()
     labels = np.array([r["label"] for r in rows])
     idx = np.arange(len(rows))
     tr, rest = train_test_split(idx, test_size=0.30, stratify=labels, random_state=42)
@@ -157,11 +202,14 @@ def train(name, cfg, ids, labels, classes, epochs, val=None, log=print):
         name, num_labels=len(classes), id2label=dict(enumerate(classes)), label2id={c: i for i, c in enumerate(classes)},
         **({"reference_compile": False} if "ModernBERT" in name else {})).to(DEV)
     ys = [classes.index(y) for y in labels]
-    ws = linear.weights(np.array(labels))
+    ws = weights(np.array(labels))
     ws = (ws / ws.mean()).tolist()
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=0.01)
     steps = epochs * math.ceil(len(ids) / cfg["batch"])
-    sched = get_linear_schedule_with_warmup(opt, int(0.1 * steps), steps)
+    # learning rate: ramps up over the first 10 % of steps, then falls steadily to zero at the last step
+    warm = int(0.1 * steps)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: s / max(1, warm) if s < warm else max(0.0, (steps - s) / max(1, steps - warm)))
     benign = classes.index("benign")
     best, history = None, []
     for ep in range(1, epochs + 1):
@@ -181,7 +229,7 @@ def train(name, cfg, ids, labels, classes, epochs, val=None, log=print):
         if val is not None:
             p = 1 - predict(model, val[0], tok.pad_token_id)[:, benign]
             bad = np.array(val[1]) != "benign"
-            t = linear.pick_threshold(p, bad)
+            t = pick_threshold(p, bad)
             rec.update(val_auc=round(float(roc_auc_score(bad, p)), 4), val_threshold=t,
                        val_recall_at_2fpr=round(float(np.mean(p[bad] >= t)), 4))
             key = (rec["val_recall_at_2fpr"], rec["val_auc"])
@@ -206,13 +254,7 @@ def compare(args):
     ctx = [r.get("context") or [] for r in rows]
     lab = [r["label"] for r in rows]
     results = {}
-    # linear baseline on the same train split, for the validation comparison and an ensemble check
-    vec, clf = linear.fit([text[i] for i in tr], np.array([lab[i] for i in tr]), 1.0)
-    p_lin, _ = linear.p_malicious(vec, clf, [text[i] for i in va])
     bad = np.array([lab[i] for i in va]) != "benign"
-    t = linear.pick_threshold(p_lin, bad)
-    results["linear"] = {"val_auc": round(float(roc_auc_score(bad, p_lin)), 4), "val_recall_at_2fpr": round(float(np.mean(p_lin[bad] >= t)), 4)}
-    print("linear", results["linear"], flush=True)
     for name in args.models:
         cfg = CANDIDATES[name]
         tok = AutoTokenizer.from_pretrained(name)
@@ -221,13 +263,9 @@ def compare(args):
         tok, model, hist, best_ep = train(name, cfg, encode(tok, [text[i] for i in tr], [ctx[i] for i in tr]),
                                           [lab[i] for i in tr], classes, args.epochs, val=(enc_va, [lab[i] for i in va]))
         p, _ = scores(model, tok, enc_va, classes)
-        ens = (p + p_lin) / 2
-        te_ = linear.pick_threshold(ens, bad)
         results[name] = {"best_epoch": best_ep, "history": hist, "minutes": round((time.time() - t0) / 60, 1),
                          "val_auc": round(float(roc_auc_score(bad, p)), 4),
-                         "val_recall_at_2fpr": round(float(np.mean(p[bad] >= linear.pick_threshold(p, bad))), 4),
-                         "ensemble_with_linear": {"val_auc": round(float(roc_auc_score(bad, ens)), 4),
-                                                  "val_recall_at_2fpr": round(float(np.mean(ens[bad] >= te_)), 4)}}
+                         "val_recall_at_2fpr": round(float(np.mean(p[bad] >= pick_threshold(p, bad))), 4)}
         print(name, {k: v for k, v in results[name].items() if k != "history"}, flush=True)
         del model
         torch.cuda.empty_cache()
@@ -279,7 +317,7 @@ def final(args):
                                       val=([enc[i] for i in va], list(lab[va])))
     temperature = fit_temperature(logits_of(model, [enc[i] for i in va], tok.pad_token_id), list(lab[va]), classes)
     p_va, _ = scores(model, tok, [enc[i] for i in va], classes, temperature)
-    fpr_threshold = linear.pick_threshold(p_va, lab[va] != "benign")
+    fpr_threshold = pick_threshold(p_va, lab[va] != "benign")
     threshold = THRESHOLD
     print(f"best epoch {best_ep}, temperature {temperature}, threshold {threshold} "
           f"(2 % validation FPR would give {fpr_threshold})", flush=True)
@@ -295,9 +333,9 @@ def final(args):
     cls = np.array(classes)
     cat = cls[np.argmax(np.where(cls == "benign", -1, probs), axis=1)]
     has_ctx = np.array([bool(ctx[i]) for i in te])
-    test = {"binary": linear.binary(p_te, bad, threshold),
-            "binary_with_context": linear.binary(p_te[has_ctx], bad[has_ctx], threshold) if has_ctx.any() else None,
-            "binary_by_source": {s: linear.binary(p_te[src[te] == s], bad[src[te] == s], threshold) for s in sorted(set(src[te]))},
+    test = {"binary": binary(p_te, bad, threshold),
+            "binary_with_context": binary(p_te[has_ctx], bad[has_ctx], threshold) if has_ctx.any() else None,
+            "binary_by_source": {s: binary(p_te[src[te] == s], bad[src[te] == s], threshold) for s in sorted(set(src[te]))},
             "category_accuracy_on_harmful": round(float(np.mean(cat[bad] == lab[te][bad])), 4)}
     print("test", json.dumps(test["binary"]), flush=True)
 
@@ -309,7 +347,7 @@ def final(args):
         h_enc = encode(tok, [r["text"] for r in held], [r.get("context") or [] for r in held])
         p_h, _ = scores(model, tok, h_enc, classes, temperature)
         h_src, h_bad = np.array([r["source"] for r in held]), np.array([r["label"] != "benign" for r in held])
-        heldout = {s: linear.binary(p_h[h_src == s], h_bad[h_src == s], threshold) for s in sorted(set(h_src))}
+        heldout = {s: binary(p_h[h_src == s], h_bad[h_src == s], threshold) for s in sorted(set(h_src))}
         for s, m in heldout.items():
             print(f"  held-out {s}: {json.dumps(m)}", flush=True)
 
@@ -330,7 +368,7 @@ def final(args):
     tm = TransformerModel.load(CANDIDATE)
     benign_i = classes.index("benign")
     p_onnx = 1 - np.array(tm.probabilities(list(text[te]), [ctx[i] for i in te], batch=32))[:, benign_i]
-    onnx_test = linear.binary(p_onnx, bad, threshold)
+    onnx_test = binary(p_onnx, bad, threshold)
     parity = {"max_abs_diff": round(float(np.max(np.abs(p_onnx - p_te))), 4),
               "mean_abs_diff": round(float(np.mean(np.abs(p_onnx - p_te))), 5), "onnx_test": onnx_test}
     print("onnx fp16", json.dumps(parity), flush=True)
@@ -357,7 +395,7 @@ def final(args):
                 continue
             tok, m, _, _ = train(name, cfg, [enc[i] for i in keep], list(lab[keep]), classes, best_ep, log=lambda *_: None)
             p, _ = scores(m, tok, [enc[i] for i in held_i], classes, temperature)
-            loso[s] = linear.binary(p, lab[held_i] != "benign", threshold)
+            loso[s] = binary(p, lab[held_i] != "benign", threshold)
             print(f"  unseen {s}: {json.dumps(loso[s])}", flush=True)
             del m
             torch.cuda.empty_cache()

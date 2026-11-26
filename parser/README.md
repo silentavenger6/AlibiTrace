@@ -57,7 +57,7 @@ The server listens on 127.0.0.1 only, makes no outside requests (no CDNs or web 
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
 | `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
 | `alibitrace/report.py` | Writes `README.md` into every output folder: what the run found and how to read the records. |
-| `alibitrace/prompt_risk.py`, `prompt_risk_model.json.gz`, `prompt_risk_transformer/` | Malicious-prompt classifier: scores each user prompt for intent a guarded assistant would refuse (`alibitrace classify "text"` to try it). It uses the fine-tuned DeBERTa transformer when its folder (not in git, 370 MB) and `pip install -e .[ml]` are present, and otherwise the stdlib linear model. Training, data sources and accuracy: [training/README.md](training/README.md). |
+| `alibitrace/prompt_risk.py`, `prompt_risk_transformer/` | Malicious-prompt classifier: a fine-tuned DeBERTa transformer that scores each user prompt, with its previous prompts, for intent a guarded assistant would refuse (`alibitrace classify "text"` to try it). It needs its folder (not in git, 370 MB) and `pip install -e .[ml]` (or `run_ui.ps1`); without them prompts are not scored. Training, data sources and accuracy: [training/README.md](training/README.md). |
 | `alibitrace/ui/` | The web interface: `server.py` (cases, uploads, background parsing, API) and `static/` (the page, standard library and plain JavaScript only). |
 | `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
 

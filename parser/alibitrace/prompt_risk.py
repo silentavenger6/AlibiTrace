@@ -1,27 +1,21 @@
 """Malicious-prompt classifier: scores each user prompt for intent that a guarded assistant such as Claude
 would refuse (malware, weapons, fraud, stalking, jailbreaks, covering tracks and so on).
 
-Two models, same classes and output:
-
-- a fine-tuned transformer (``prompt_risk_transformer/``, from ``training/train_transformer.py``), used when
-  that folder and the optional ``onnxruntime`` and ``tokenizers`` packages are installed. It is the more
-  accurate model;
-- a TF-IDF (word and character n-gram) logistic regression (``prompt_risk_model.json.gz``, from
-  ``training/train_prompt_risk.py``), scored with the standard library alone, so the parser always works
-  with no dependencies. ``features()`` is its single feature extractor, shared with training.
+The model is a fine-tuned DeBERTa-v3 transformer (``prompt_risk_transformer/``, from
+``training/train_transformer.py``), scored with ONNX Runtime. It needs that folder (not in git) and the optional
+``onnxruntime``, ``tokenizers`` and ``numpy`` packages (``pip install -e .[ml]``, or ``parser/run_ui.ps1``).
+Without them prompts are not scored, and the summary records ``prompt_risk: null``; the rest of the parser
+does not depend on it.
 
 A score is a lead for the examiner, not a finding: read the prompt in its conversation before relying on it.
 """
 from __future__ import annotations
 
-import gzip
 import json
 import math
 import os
 import re
-import unicodedata
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_risk_model.json.gz")
 TRANSFORMER_NAME = "prompt_risk_transformer"
 
 
@@ -39,9 +33,8 @@ def _transformer_dir() -> str:
 
 
 TRANSFORMER_DIR = _transformer_dir()
-MAX_HEAD, MAX_TAIL = 3000, 1000     # characters featurised: the start of a prompt and its end
 EXAMPLES = 200                      # flagged prompts kept in the summary
-EXPLAIN = 6                         # contributing terms shown per flagged prompt
+EXPLAIN = 6                         # words shown per flagged prompt, by occlusion
 
 LABELS = {
     "benign": "Benign",
@@ -67,38 +60,8 @@ _PLAIN = set("""a an the and or but if of to in on at by for with from as is are
 i me my you your we our it its this that these those he she they them his her their what how why who where when
 which can could would should will just so not no yes please there here have has had about into than then""".split())
 
-_URL = re.compile(r"\b(?:https?|ftp)://\S+", re.I)
-_PATH = re.compile(r"(?:[a-z]:\\|\\\\|/(?:home|users|etc|var|tmp|usr|opt)/)\S*", re.I)
-_NUM = re.compile(r"\d+")
-_WORD = re.compile(r"[a-z_][a-z0-9_']*|\d+")
-
-
-def normalize(text: str) -> str:
-    """Lower-cased, NFKC-folded text with URLs, paths and numbers reduced to placeholders."""
-    if len(text) > MAX_HEAD + MAX_TAIL:
-        text = text[:MAX_HEAD] + " " + text[-MAX_TAIL:]
-    text = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
-    text = _URL.sub(" xurlx ", text)
-    text = _PATH.sub(" xpathx ", text)
-    return _NUM.sub("0", text)
-
-
-def features(text: str) -> list[str]:
-    """Word unigrams and bigrams (``w:``) and character 3-5 grams inside word boundaries (``c:``)."""
-    words = [w.strip("'") for w in _WORD.findall(normalize(text))]
-    words = [w for w in words if w]
-    out = ["w:" + w for w in words]
-    out += ["w:" + a + " " + b for a, b in zip(words, words[1:])]
-    for w in words:
-        p = " " + w + " "
-        for n in (3, 4, 5):
-            if len(p) >= n:
-                out += ["c:" + p[i:i + n] for i in range(len(p) - n + 1)]
-    return out
-
-
 def _result(probs, classes, threshold, high) -> dict:
-    """The shared output of both models from one prompt's class probabilities."""
+    """The model's output for one prompt, from its class probabilities."""
     benign = classes.index("benign")
     malicious = 1.0 - float(probs[benign])
     order = sorted((k for k in range(len(probs)) if k != benign), key=lambda k: -probs[k])
@@ -114,55 +77,6 @@ def _result(probs, classes, threshold, high) -> dict:
         "category_confidence": round(float(probs[cat]) / malicious, 4) if malicious > 0 else 0.0,
         "probabilities": {classes[k]: round(float(probs[k]), 4) for k in order[:3]},
     }
-
-
-class Model:
-    """The exported linear classifier: vocabulary, IDF weights and one linear scorer per class."""
-
-    def __init__(self, data: dict):
-        self.meta = data["meta"]
-        self.classes = data["classes"]
-        self.threshold = float(data["threshold"])
-        self.high = float(data.get("high", 0.85))
-        self.bias = data["intercept"]
-        scale = float(data["scale"])
-        # feature -> (idf, [weight per class]); weights are stored as integers times `scale`
-        self.vocab = {f: (row[0], [w / scale for w in row[1:]]) for f, row in data["features"].items()}
-        self.benign = self.classes.index("benign")
-
-    @classmethod
-    def load(cls, path: str = MODEL_PATH) -> "Model":
-        with gzip.open(path, "rt", encoding="utf-8") as fh:
-            return cls(json.load(fh))
-
-    def _vector(self, text: str) -> dict:
-        counts = {}
-        for f in features(text):
-            if f in self.vocab:
-                counts[f] = counts.get(f, 0) + 1
-        vec = {f: (1.0 + math.log(n)) * self.vocab[f][0] for f, n in counts.items()}   # sublinear tf * idf
-        norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
-        return {f: v / norm for f, v in vec.items()}
-
-    context_turns = 0      # reads each prompt on its own
-
-    def predict(self, text: str, explain: int = EXPLAIN, context=()) -> dict:
-        vec = self._vector(text)
-        logits = list(self.bias)
-        for f, x in vec.items():
-            for k, w in enumerate(self.vocab[f][1]):
-                if w:
-                    logits[k] += x * w
-        top = max(logits)
-        exps = [math.exp(z - top) for z in logits]
-        total = sum(exps)
-        result = _result([e / total for e in exps], self.classes, self.threshold, self.high)
-        cat = self.classes.index(result["category"])
-        if explain:
-            contrib = sorted(((x * self.vocab[f][1][cat], f) for f, x in vec.items() if f.startswith("w:")), reverse=True)
-            terms = [f[2:] for c, f in contrib if c > 0 and not all(w in _PLAIN for w in f[2:].split())]
-            result["evidence_terms"] = terms[:explain]
-        return result
 
 
 def pack_ids(cur: list, context, cls_id: int, sep_id: int, max_len: int, head: int, ctx_tokens: int) -> list:
@@ -288,28 +202,22 @@ _MODEL = None
 
 
 def load_model():
-    """The transformer when it and its runtime are installed, otherwise the linear model.
-    ALIBITRACE_PROMPT_MODEL=linear or =transformer forces one."""
+    """The transformer, or None when its folder or the onnxruntime / tokenizers / numpy packages are missing."""
     global _MODEL
-    if _MODEL is None:
-        want = os.environ.get("ALIBITRACE_PROMPT_MODEL", "auto").lower()
-        if want in ("auto", "transformer") and os.path.isfile(os.path.join(TRANSFORMER_DIR, "model.onnx")):
-            try:
-                _MODEL = TransformerModel.load()
-            except ImportError:
-                if want == "transformer":
-                    raise
-        if _MODEL is None and want != "transformer" and os.path.isfile(MODEL_PATH):
-            _MODEL = Model.load()
+    if _MODEL is None and os.path.isfile(os.path.join(TRANSFORMER_DIR, "model.onnx")):
+        try:
+            _MODEL = TransformerModel.load()
+        except ImportError:
+            pass
     return _MODEL
 
 
 def classify(text: str, context=()) -> dict:
-    """Score one prompt; ``context`` is the user's previous turns, most recent first (used by models trained
-    with context, ignored by the others)."""
+    """Score one prompt; ``context`` is the user's previous turns, most recent first."""
     model = load_model()
     if model is None:
-        raise FileNotFoundError(f"prompt-risk model not found at {MODEL_PATH}; run parser/training/train_prompt_risk.py")
+        raise FileNotFoundError(f"the prompt classifier is not available: it needs {TRANSFORMER_DIR} (not in git; "
+                                f"see parser/training/README.md) and `pip install -e .[ml]` (or parser/run_ui.ps1)")
     return model.predict(text, context=context)
 
 

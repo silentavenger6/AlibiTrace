@@ -162,8 +162,12 @@ def _main(argv: list | None = None) -> int:
     if args.cmd == "classify":
         from .prompt_risk import classify
         texts = [" ".join(args.text)] if args.text else [line.rstrip("\r\n") for line in sys.stdin if line.strip()]
-        for t in texts:
-            print(json.dumps({"text": t, **classify(t, context=args.context)}, ensure_ascii=False))
+        try:
+            for t in texts:
+                print(json.dumps({"text": t, **classify(t, context=args.context)}, ensure_ascii=False))
+        except FileNotFoundError as exc:
+            print(f"alibitrace: {exc}", file=sys.stderr)
+            return 2
         return 0
 
     if args.cmd == "schema":
