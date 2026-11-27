@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "alibitrace-ui",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "alibitrace", "ui", "--no-browser", "--port", "8765", "--cases", "C:/Users/iamke/AppData/Local/Temp/claude/9ea4b2e78a061153/057c2ffd-e842-480b-b082-bf12362fd2ae/scratchpad/cases"],
+      "cwd": "parser",
+      "port": 8765
+    }
+  ]
+}

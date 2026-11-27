@@ -44,8 +44,8 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
    ```powershell
    .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime,AlibiTrace_FileSystem,AlibiTrace_Execution --tflush
    ```
-   `AlibiTrace_FileSystem` adds `$MFT` and `$J`, so the UI can check the agent's file writes against the file system. Turn them into CSV with MFTECmd before zipping (see [Windows Solution/README.md](Windows%20Solution/README.md#file-check-agent-file-writes-against-ntfs)); without them the file check shows "Not checked".
-   `AlibiTrace_Execution` adds Prefetch, Amcache and SRUM, so the UI can show the programs each tool call ran, programs the agent downloaded, and agent activity with no surviving chat. Turn them into CSV with PECmd, AmcacheParser and SrumECmd (see [Windows Solution/WINDOWS_README.md](Windows%20Solution/WINDOWS_README.md#execution-check-programs-the-agent-ran-prefetch-amcache-srum)); without them the Execution tab marks each source "Missing".
+   `AlibiTrace_FileSystem` adds `$MFT` and `$J`, so the UI can check the agent's file writes against the file system. `AlibiTrace_Execution` adds Prefetch, Amcache and SRUM, so the UI can show the programs each tool call ran, programs the agent downloaded, and agent activity with no surviving chat.
+   Collect with targets only: the parser runs KAPE's modules (MFTECmd, PECmd, AmcacheParser, SrumECmd) on the raw files itself, without Administrator rights. KAPE is kept in `Windows Solution\kape\tools\kape` in this project (or set `ALIBITRACE_KAPE`); see [KAPE modules](Windows%20Solution/WINDOWS_README.md#kape-modules-run-by-the-parser). The Execution tab says, per source, whether its CSV was generated or why not.
 5. Zip the contents of `E:\Evidence\Collection` from inside the folder, so the drive folders (`C\`) sit at the top of the zip and there is no nested folder.
 
    ![Zipped collection](docs/images/image-3.png)
@@ -189,7 +189,7 @@ Targets:
 - `AlibiTrace_LMStudio_Conversations`: LM Studio chats, presets and home pointer. For LM Studio 0.4+ (the agent app), this includes each project's chat database (`.lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite` with its `-wal`), project names and the project workspaces the agent writes to.
 - `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs (including the agent app's `server-logs`) and model metadata (model weights excluded).
 
-There are no KAPE modules. KAPE only collects; parsing happens on the workstation (§10).
+No KAPE modules are needed on the collection host. KAPE only collects; parsing happens on the workstation (§10), which runs KAPE's MFTECmd, PECmd, AmcacheParser and SrumECmd modules on the raw files itself from `Windows Solution\kape\tools\kape` (see [KAPE modules](Windows%20Solution/WINDOWS_README.md#kape-modules-run-by-the-parser)).
 
 ### 9c. Collect (on the target)
 

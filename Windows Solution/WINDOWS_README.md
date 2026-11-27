@@ -67,8 +67,9 @@ against the NTFS metadata of the evidence host, like the Linux bodyfile check:
   UI says so.
 
 The parser reads MFTECmd's CSV output, not raw NTFS. Collect `$MFT` and `$J` with
-the `AlibiTrace_FileSystem` target and run MFTECmd on them, either with the
-`AlibiTrace_FileSystem` compound module or by hand:
+the `AlibiTrace_FileSystem` target; the parser runs MFTECmd on them itself (see
+[KAPE modules](#kape-modules-run-by-the-parser)). To parse on the collection host
+instead, use the `AlibiTrace_FileSystem` compound module or run MFTECmd by hand:
 
 ```powershell
 .\MFTECmd.exe -f 'E:\Evidence\Collection\C\$MFT' --csv E:\Evidence\Collection\alibitrace\fs
@@ -120,8 +121,10 @@ Every source has a status in `summary.json` (`execution.sources`): **found**,
 started) or `not_checked` with the reason. The web UI's Execution tab shows the
 missing sources in red, with what they would have shown.
 
-Collect with the `AlibiTrace_Execution` target and run the `AlibiTrace_Execution`
-compound module, or by hand:
+Collect with the `AlibiTrace_Execution` target; the parser runs PECmd,
+AmcacheParser and SrumECmd itself (see [KAPE modules](#kape-modules-run-by-the-parser)).
+To parse on the collection host instead, use the `AlibiTrace_Execution` compound
+module or run the tools by hand:
 
 ```powershell
 .\PECmd.exe -d 'E:\Evidence\Collection\C\Windows\Prefetch' --csv E:\Evidence\Collection\alibitrace\exec
@@ -140,6 +143,52 @@ in `--fs-evidence` folders, or in KAPE's `<mdest>\ProgramExecution` and
 `<mdest>\SRUMDatabase`. The new records are `execution` records with app
 `windows`; their `source_file` and `source_sha256` are the CSV's, and
 `extra.artifact_path` names the original artifact.
+
+## KAPE modules run by the parser
+
+Collect with KAPE **targets only**; zip the collection and upload it. For each
+source whose raw file is in the collection but has no CSV yet, the parser (web UI
+and CLI) runs the Eric Zimmerman tool that KAPE's module would run, with the same
+arguments, and reads the CSVs it writes:
+
+| Raw file in the collection | Module (tool) | Target that collects it |
+|---|---|---|
+| `Prefetch\*.pf` | `PECmd` | `AlibiTrace_Execution` |
+| `Amcache.hve` | `AmcacheParser` | `AlibiTrace_Execution` |
+| `SRUDB.dat` (+ `SOFTWARE` hive when present) | `SrumECmd` | `AlibiTrace_Execution` |
+| `$MFT` | `MFTECmd_$MFT` | `AlibiTrace_FileSystem` |
+| `$J` | `MFTECmd_$J` (with `-m $MFT` of the same drive) | `AlibiTrace_FileSystem` |
+
+- **Where KAPE is.** `--kape PATH` (KAPE folder or `kape.exe`), then the
+  `ALIBITRACE_KAPE` environment variable, then `Windows Solution\kape\tools\kape`
+  (where the project keeps it) or `tools\kape` in the project folder. The tools
+  must be in `KAPE\Modules\bin` (`Get-KAPEUpdate.ps1`, or `kape.exe --sync` and
+  Eric Zimmerman's tools page).
+- **No Administrator rights needed.** `kape.exe` refuses to run unelevated even in
+  module-only mode ("Administrator privileges not found"), and the web server is not
+  elevated, so the parser calls the tools in `Modules\bin` directly. The CSVs are the
+  same.
+- **The evidence is never written to.** `Amcache.hve` and `SRUDB.dat` are copied
+  (with their logs) into the workspace first. If `Amcache.hve` is dirty and its
+  logs were not collected, it is parsed with `--nl`. A `SRUDB.dat` copied from a
+  running system is usually dirty: the copy is recovered with
+  `esentutl /r sru /i` and parsed again. `esentutl /p` (repair, may drop data, asks
+  for confirmation) is not run; the note says when it may be needed.
+- **CSVs already in the upload win.** If the collection (or `--fs-evidence`)
+  already holds a source's CSV, its tool is not run again. `--no-kape` turns this
+  off.
+- **What the summary says.** `summary.json` → `kape.sources.<source>.status` is
+  `generated`, `csv_in_zip`, `not_collected`, `kape_not_found`, `kape_failed`
+  (could not start or timed out after 30 minutes), `tool_failed` (ran, wrote no
+  CSV) or `disabled`, with a `note`. The note replaces the generic "no CSV found"
+  in `execution.sources` and in `ntfs.note`, so the Execution tab says, for
+  example, "SRUDB.dat not collected (collect with the AlibiTrace_Execution KAPE
+  target)" or "raw SRUDB.dat collected, but KAPE was not found (put it in Windows Solution/kape/tools/kape, ...)".
+  The Execution tab's *KAPE modules* list shows every source, the tool versions
+  and the time taken. The generated CSVs live in the run's workspace; their
+  SHA-256 is recorded in `execution.csv_files` and `ntfs.sources`
+  (`--keep-workspace` keeps the files, with each tool's console log in
+  `kape_modules\logs`).
 
 ## Tests and packaging
 

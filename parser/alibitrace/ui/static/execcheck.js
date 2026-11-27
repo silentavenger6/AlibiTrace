@@ -147,11 +147,39 @@ function execSourcesCard(ex) {
         k === "prefetch" && cov.prefetch_utc ? h("span", { class: "faint" }, `${fmtTs(cov.prefetch_utc[0])} – ${fmtTs(cov.prefetch_utc[1])}`) : null,
         k === "srum" && cov.srum_utc ? h("span", { class: "faint" }, `${fmtTs(cov.srum_utc[0])} – ${fmtTs(cov.srum_utc[1])}`) : null,
         s.status !== "found" ? h("div", { class: "dc-later" }, h("span", { class: s.status === "missing" ? "dc-warn" : null }, `${s.note || "not found"}: `), s.means || "") : null,
-        s.status === "found" && s.note ? h("div", { class: "dc-later" }, s.note) : null);
+        s.status === "found" && s.note ? h("div", { class: "dc-later" }, s.note) : null,
+        s.status === "found" && s.kape?.status === "generated" ? h("div", { class: "dc-later faint" }, kapeLine(s.kape)) : null);
     })),
-    Object.values(ex.sources || {}).some(s => s.status === "missing")
-      ? h("p", { class: "help" }, "Collect with the AlibiTrace_Execution KAPE target and run the AlibiTrace_Execution module (PECmd, AmcacheParser, SrumECmd), or put their CSV output in the collection before uploading.")
+    kapeCard(state.cur?.summary?.kape),
+    Object.values(ex.sources || {}).some(s => s.status === "missing" && (!s.kape || s.kape.status === "not_collected"))
+      ? h("p", { class: "help" }, "Collect with the AlibiTrace_Execution (and AlibiTrace_FileSystem) KAPE targets. AlibiTrace runs the parsing modules itself; you can also put PECmd, AmcacheParser and SrumECmd CSVs in the collection before uploading.")
       : null);
+}
+
+/* KAPE modules AlibiTrace ran on the raw artifacts (kape_modules.py). */
+const KAPE_STATUS = {
+  generated: ["✓", "Generated", "ok"], csv_in_zip: ["✓", "CSV in upload", "ok"], not_collected: ["–", "Not collected", "neutral"],
+  kape_not_found: ["✗", "KAPE not found", "danger"], kape_failed: ["✗", "Could not run", "danger"],
+  tool_failed: ["✗", "Tool failed", "danger"], disabled: ["–", "Turned off", "neutral"],
+};
+const KAPE_SOURCES = [["prefetch", "Prefetch"], ["amcache", "Amcache"], ["srum", "SRUM"], ["mft", "$MFT"], ["usn", "$J"]];
+function kapeLine(k) {
+  return [k.note, ...(k.repairs || [])].filter(Boolean).join(" · ");
+}
+function kapeCard(kape) {
+  if (!kape?.sources) return null;
+  const ver = Object.entries(kape.tool_versions || {}).filter(([, v]) => v).map(([t, v]) => `${t} ${v}`).join(", ");
+  return h("details", { class: "section", open: Object.values(kape.sources).some(s => /failed|not_found/.test(s.status)) || null },
+    h("summary", null, h("strong", null, "KAPE modules"), " ",
+      h("span", { class: "faint" }, kape.modules_run?.length ? `ran ${kape.modules_run.join(", ")}${ver ? ` (${ver})` : ""} in ${kape.seconds}s` : "none needed to run")),
+    h("div", { class: "dc-rows" }, KAPE_SOURCES.filter(([k]) => kape.sources[k]).map(([k, label]) => {
+      const s = kape.sources[k], [icon, text, tone] = KAPE_STATUS[s.status] || ["?", s.status, "neutral"];
+      return h("div", { class: "dc-row" }, h("span", { class: `verdict ${tone}` }, h("span", { "aria-hidden": "true" }, icon), text),
+        h("strong", null, label), h("span", { class: "badge tiny-badge" }, s.module),
+        h("span", { class: "faint" }, kapeLine(s)),
+        s.error && s.status === "generated" ? h("div", { class: "dc-later faint" }, s.error) : null);
+    })),
+    kape.kape_dir ? h("p", { class: "help mono" }, kape.kape_dir) : null);
 }
 
 function renderExecution(body) {

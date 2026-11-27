@@ -96,6 +96,10 @@ def _main(argv: list | None = None) -> int:
                         "($MFT, $J) for the file check, PECmd, AmcacheParser and SrumECmd for execution evidence; "
                         "the collection itself and KAPE's <mdest>/FileSystem, ProgramExecution and SRUMDatabase "
                         "are searched too")
+    p.add_argument("--kape", metavar="PATH",
+                   help="KAPE folder (or kape.exe) whose Modules/bin tools turn raw Prefetch, Amcache, SRUM, $MFT and $J "
+                        "into CSVs when the collection has none; default: $ALIBITRACE_KAPE, then Windows Solution/kape/tools/kape")
+    p.add_argument("--no-kape", action="store_true", help="do not run KAPE's modules on raw Windows artifacts")
     p.add_argument("-v", "--verbose", action="store_true")
 
     c = sub.add_parser("carve", help="carve a raw image (swap, unallocated) on its own")
@@ -202,7 +206,7 @@ def _main(argv: list | None = None) -> int:
                       ollama_homes=args.ollama_home, ollama_desktop_dirs=args.ollama_desktop,
                       ollama_model_roots=args.ollama_models, extract_attachments=args.extract_attachments,
                       openclaw_homes=args.openclaw_home, lmstudio_homes=args.lmstudio_home,
-                      fs_evidence=args.fs_evidence)
+                      fs_evidence=args.fs_evidence, kape=args.kape, use_kape=not args.no_kape)
         _print_summary(summary, args.out)
         return 0
 

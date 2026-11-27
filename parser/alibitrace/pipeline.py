@@ -103,7 +103,10 @@ def _ntfs_loader(ctx, source, out_dir: str, fs_evidence: list):
             ctx.warn(f"--fs-evidence {d}: not a folder")
     csvs = ntfs.find_csvs(dirs)
     if not csvs["mft"] and not csvs["usn"]:
-        ctx.summary["ntfs"] = {"sources": [], "note": "no MFTECmd $MFT/$J CSV found; Windows file checks skipped"}
+        note = "no MFTECmd $MFT/$J CSV found; Windows file checks skipped"
+        kape = (ctx.summary.get("kape") or {}).get("sources", {})
+        why = [kape[s]["note"] for s in ("mft", "usn") if s in kape]
+        ctx.summary["ntfs"] = {"sources": [], "note": note + (" (" + "; ".join(why) + ")" if why else "")}
         return None
     drives = sorted(getattr(source, "drives", {}) or {})
     default_drive = drives[0] if len(drives) == 1 else None
@@ -143,11 +146,37 @@ def _execution_check(ctx, source, out_dir: str, fs_evidence: list, records: list
                             for kind, paths in csvs.items() for p in paths]
     for w in summary.pop("warnings", []):
         ctx.warn(w)
-    missing = [f"{winexec.SOURCE_LABEL[s]} ({v['tool']})" for s, v in summary["sources"].items() if v["status"] != "found"]
+    kape = (ctx.summary.get("kape") or {}).get("sources", {})
+    for s, v in summary["sources"].items():
+        k = kape.get(s)
+        if not k:
+            continue
+        v["kape"] = {key: k[key] for key in ("status", "module", "note", "error", "repairs") if k.get(key)}
+        if v["status"] == "missing" and k["status"] != "csv_in_zip":
+            v["note"] = k["note"]
+    missing = [f"{winexec.SOURCE_LABEL[s]}: {v['note'] if v.get('kape') else v['tool'] + ' CSV not found'}"
+               for s, v in summary["sources"].items() if v["status"] != "found"]
     if missing:
-        ctx.warn("execution evidence not in this collection: " + ", ".join(missing)
-                 + "; collect with the AlibiTrace_Execution target and run the AlibiTrace_Execution module")
+        ctx.warn("execution evidence missing. " + ". ".join(missing))
     return summary
+
+
+def _run_kape_modules(ctx, source, ws: str, out_dir: str, fs_evidence: list, kape: Optional[str],
+                      use_kape: bool) -> Optional[str]:
+    """Windows: run KAPE's modules for raw artifacts that have no CSV yet. Returns the folder the
+    CSVs were written to (searched like --fs-evidence), or None."""
+    root = str(getattr(source, "root", "") or "")
+    if source.os != "windows" or not root:
+        return None
+    from . import kape_modules
+    mdest = os.path.join(ws, kape_modules.OUTPUT_FOLDER)
+    existing = kape_modules.existing_csvs(_evidence_dirs(source, out_dir, fs_evidence))
+    result = kape_modules.run_modules(root, mdest, existing, kape=kape, enabled=use_kape)
+    ctx.summary["kape"] = result
+    for s, info in result["sources"].items():
+        if info["status"] in ("kape_not_found", "kape_failed", "tool_failed"):
+            ctx.warn(f"KAPE module {info['module']}: {info['note']}")
+    return mdest if os.path.isdir(mdest) else None
 
 
 def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[list] = None,
@@ -158,7 +187,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
         ollama_model_roots: Optional[list] = None, extract_attachments: bool = False,
         openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None,
-        fs_evidence: Optional[list] = None) -> dict:
+        fs_evidence: Optional[list] = None, kape: Optional[str] = None, use_kape: bool = True) -> dict:
     require_separate_paths(input_path, out_dir, workspace)
     selected = adapters(app)
     started = datetime.now(timezone.utc)
@@ -185,6 +214,13 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         else:
             ctx.tz = collected_timezone(source)
 
+        fs_evidence = list(fs_evidence or [])
+        if not scan_only:
+            # Before the file and execution checks, which read the CSVs this produces. The CSVs live
+            # in the workspace and are read (and hashed) during this run.
+            mdest = _run_kape_modules(ctx, source, ws, out_dir, fs_evidence, kape, use_kape)
+            if mdest:
+                fs_evidence.append(mdest)
         if source.os != "windows":
             system.prepass(ctx)
         discovered = [(name, module, discover(name, module, ctx)) for name, module in selected]

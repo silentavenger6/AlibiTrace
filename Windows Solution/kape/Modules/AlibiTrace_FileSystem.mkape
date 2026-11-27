@@ -1,4 +1,4 @@
-Description: MFTECmd on $MFT and $J, then AlibiTrace with the Windows file check
+Description: MFTECmd on $MFT and $J for the AlibiTrace file check
 Category: AlibiTrace
 Author: AlibiTrace
 Version: 1.0
@@ -13,14 +13,11 @@ Processors:
         Executable: MFTECmd_$J.mkape
         CommandLine: ""
         ExportFormat: ""
-    -
-        Executable: AlibiTrace.mkape
-        CommandLine: ""
-        ExportFormat: ""
 # Documentation
-# Compound module: KAPE's standard MFTECmd modules write their CSVs to <mdest>\FileSystem;
-# AlibiTrace (writing to <mdest>\AlibiTrace) finds them there on its own.
-# Collect with the AlibiTrace_FileSystem target (or $MFT and $J) as well as the application targets.
+# Compound module: KAPE's standard MFTECmd modules write their CSVs to <mdest>\FileSystem.
+# Usually not needed: the AlibiTrace website runs MFTECmd itself on an uploaded target-only
+# collection (from Windows Solution\kape\tools\kape\Modules\bin, without Administrator rights). Use this module to
+# parse on the collection host instead, then upload the collection with <mdest> inside it, or pass
+# <mdest> to the CLI with --fs-evidence.
 # MFTECmd.exe must be in KAPE\Modules\bin (from Eric Zimmerman's tools page).
 # The $J CSV does not need MFTECmd's -m option: AlibiTrace resolves folders from the $MFT CSV.
-# Module order and the <mdest>\FileSystem location need checking on the VM's KAPE build.
