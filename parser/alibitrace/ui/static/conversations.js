@@ -27,6 +27,18 @@ function renderConversations(body, sid) {
   renderTranscript(main, sess);
 }
 
+// The page is rebuilt on every session click: put the list back where it was, and if the selected
+// session is out of view (opened from the overview or a link), bring it into view.
+function restoreSessionList(body) {
+  const list = $(".session-list", body);
+  if (!list) return;
+  list.scrollTop = state.conv.listTop || 0;
+  const item = $('.session-item[aria-current="true"]', list);
+  if (!item) return;
+  const a = item.getBoundingClientRect(), b = list.getBoundingClientRect();
+  if (a.top < b.top || a.bottom > b.bottom) list.scrollTop += a.top - b.top - (b.height - a.height) / 2;
+}
+
 function renderTranscript(main, s) {
   const o = state.conv;
   const target = state.pendingScroll && state.cur.idx.byId.get(state.pendingScroll);

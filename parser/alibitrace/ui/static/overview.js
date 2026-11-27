@@ -21,6 +21,9 @@ const ovColor = a => OV_APP_COLOR[a] || "var(--accent)";
 const ovChip = a => ovH("span", { class: "ov-appchip", style: `--c:${ovColor(a)}` }, appName(a));
 const OV_WRITE_OPS = new Set(["write", "create", "delete", "modify", "move", "rename", "patch", "edit", "append", "overwrite", "mkdir", "remove"]);
 const OV_CMD_TOOLS = new Set(["terminal", "shell_command", "run_command", "execute_command", "exec", "bash", "powershell", "shell", "run_shell_command", "execute_code", "code_execution"]);
+// disk check result of a file operation (diskcheck.js); nothing when the case was parsed without one
+const ovVerdict = f => f.extra?.disk_verdict || f.extra?.on_disk ? verdictPill(f) : null;
+const ovMissingFile = f => diskVerdict(f) === "missing";
 const ovRecovered = r => /^(recovered|carved)/.test(r.provenance || "");
 const ovIsWrite = r => r.artifact_type === "file_operation" && OV_WRITE_OPS.has(String(r.extra?.operation || "").toLowerCase());
 const ovIsCommand = r => r.artifact_type === "tool_call" && OV_CMD_TOOLS.has(String(r.tool_name || "").toLowerCase());
@@ -296,6 +299,17 @@ function ovMetrics(cur, bursts, tl, details) {
     sub: `${fmtN(writes.length)} file change${writes.length === 1 ? "" : "s"} · ${fmtN(cmds.length)} command${cmds.length === 1 ? "" : "s"}${cmdFail ? ` (${fmtN(cmdFail)} failed)` : ""}${ran ? ` · ${fmtN(ran)} written program${ran === 1 ? "" : "s"} ran` : ""}`,
     tip: "Files the agent wrote, created, moved or deleted, and shell commands it ran", onclick: chB.length > 0 });
   if (chB.length) ch.set(stepper("changes", chB, b => go(b), chB.length > 1 ? ch.subEl : null, ovBurstLabel));
+  const gone = bursts.flatMap(b => b.ev.filter(e => e.k === "file" && ovMissingFile(e.r)).map(e => ({ b, e })));
+  if (gone.length) {
+    const chip = ovH("button", { class: "verdict danger ov-gone", type: "button", title: "Files in the agent's actions that were not on disk at collection. Click to step through them." },
+      `✗ ${fmtN(gone.length)} missing`);
+    const step = stepper("gone", gone, x => go(x.b, x.e.r.record_id));
+    chip.addEventListener("click", () => {
+      step();
+      if (gone.length > 1) chip.textContent = `✗ ${fmtN(state.ov.cycle.gone + 1)} of ${fmtN(gone.length)} missing`;
+    });
+    ch.el = ovH("div", { class: "ov-mwrap" }, ch.el, chip);     // a button cannot hold another button
+  }
   cards.push(ch);
 
   // 5. deleted records recovered
@@ -687,7 +701,7 @@ function ovChat(cur, b) {
         continue;
       }
       if (e.k === "file") {
-        acts.append(ovH("div", { class: "ov-fx", "data-rid": r.record_id }, ovIco("file"), `${r.extra?.operation || "file"}: `, ovH("span", { class: "mono" }, r.extra?.path || r.content || ""), provBadge(r)));
+        acts.append(ovH("div", { class: "ov-fx", "data-rid": r.record_id }, ovIco("file"), `${r.extra?.operation || "file"}: `, ovH("span", { class: "mono" }, r.extra?.path || r.content || ""), ovVerdict(r), provBadge(r)));
         run = null;
         continue;
       }
@@ -696,12 +710,17 @@ function ovChat(cur, b) {
         run.n++;
         run.cnt.textContent = ` ×${fmtN(run.n)}`;
         run.body.append(ovCallRow(r, resultOf(r), fileOpsOf(r)));
+        run.flag(fileOpsOf(r));
         continue;
       }
       const cnt = ovH("span", { class: "ov-cnt" }), body = ovH("div", { class: "ov-runbody" });
-      acts.append(ovH("details", { class: "ov-tcol" }, ovH("summary", null, ovIco("tool"), ovH("span", { class: "ov-tname" }, r.tool_name || "unknown tool", cnt)), body));
+      const miss = ovH("span", { class: "verdict danger", hidden: true });
+      let gone = 0;
+      const flag = ops => { gone += ops.filter(ovMissingFile).length; miss.hidden = !gone; miss.textContent = `✗ ${fmtN(gone)} missing`; };
+      acts.append(ovH("details", { class: "ov-tcol" }, ovH("summary", null, ovIco("tool"), ovH("span", { class: "ov-tname" }, r.tool_name || "unknown tool", cnt), miss), body));
       body.append(ovCallRow(r, resultOf(r), fileOpsOf(r)));
-      run = { tool: r.tool_name, n: 1, cnt, body };
+      flag(fileOpsOf(r));
+      run = { tool: r.tool_name, n: 1, cnt, body, flag };
     }
   }
   if (!chat.children.length) chat.append(ovH("div", { class: "faint" }, "Nothing to show for this burst."));
@@ -721,5 +740,5 @@ function ovCallRow(r, res, ops) {
       ovH("button", { class: "linkish ov-inspect", type: "button", onclick: () => openDrawer(r) }, "inspect")),
     ovH("div", { class: "mono ov-args" }, args ? clip(args, 400) : r.provenance === "log_only" ? "(arguments not logged)" : "(no arguments recorded)"),
     out ? ovH("div", { class: `ov-res${err ? " err" : ""}` }, err ? "✕ " : "⮑ ", clip(oneLine(out), 300)) : null,
-    ops.map(f => ovH("div", { class: "ov-fx" }, ovIco("file"), `${f.extra?.operation || "file"}: `, ovH("span", { class: "mono" }, f.extra?.path || f.content || ""), provBadge(f))));
+    ops.map(f => ovH("div", { class: "ov-fx", "data-rid": f.record_id }, ovIco("file"), `${f.extra?.operation || "file"}: `, ovH("span", { class: "mono" }, f.extra?.path || f.content || ""), ovVerdict(f), provBadge(f))));
 }

@@ -103,6 +103,7 @@ const PROV = {
   recovered_stale_page: ["Deleted · stale page", "rec"],
   recovered_freelist: ["Deleted · freelist", "rec"],
   recovered_freeblock: ["Deleted · freeblock", "rec"],
+  recovered_fts: ["Deleted · search index", "rec"],
   log_only: ["Log only", "log"],
   carved_swap: ["Carved · swap", "carved"],
   carved_unallocated: ["Carved · unallocated", "carved"],

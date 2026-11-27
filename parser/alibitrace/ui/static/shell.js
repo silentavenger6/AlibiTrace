@@ -20,9 +20,10 @@ async function render() {
   const moved = location.hash !== state.shownHash;
   state.shownHash = location.hash;
   try {
+    let top = 0;
     if (r.view === "home") await renderHome(app);
-    else await renderCase(app, r);
-    if (moved && !state.pendingScroll && r.tab !== "record") window.scrollTo(0, 0);
+    else top = await renderCase(app, r) || 0;
+    if (moved && !state.pendingScroll && r.tab !== "record") window.scrollTo(0, top);
   } catch (err) {
     app.replaceChildren(h("div", { class: "page" }, h("div", { class: "card status-card" },
       h("h2", null, "Something went wrong"), h("p", { class: "muted" }, String(err.message || err)),
@@ -178,6 +179,7 @@ async function loadCase(id) {
   if (state.cur?.id !== id) {
     state.ov = null;
     state.conv.q = "";
+    state.conv.listTop = 0;
   }
   const data = await getJSON(`/api/cases/${encodeURIComponent(id)}`);
   const cur = state.cur && state.cur.id === id ? state.cur : { id };
@@ -256,10 +258,19 @@ async function renderCase(app, r) {
   page.append(head, tabBar);
   const body = h("div");
   page.append(body);
+  // read the scroll positions before the old page is replaced
+  const oldList = $(".session-list", app), y = window.scrollY;
+  if (oldList) state.conv.listTop = oldList.scrollTop;
   app.replaceChildren(page);
   if (linked) requestAnimationFrame(() => openDrawer(linked));
-  if (r.tab === "conversations") { page.classList.add("wide"); renderConversations(body, r.sub); }
-  else if (r.tab === "execution") renderExecution(body);
+  if (r.tab === "conversations") {
+    page.classList.add("wide");
+    renderConversations(body, r.sub);
+    restoreSessionList(body);
+    // switching sessions: start the new one at its top, without moving the session list on screen
+    const conv = $(".conv", body);
+    if (oldList && conv) return Math.max(0, Math.min(y, conv.getBoundingClientRect().top + window.scrollY - 68));
+  } else if (r.tab === "execution") renderExecution(body);
   else renderOverview(body);
 }
 
@@ -268,19 +279,19 @@ function caseStatus(cur) {
   const card = h("div", { class: "card status-card" });
   card.append(h("h1", null, c.name), h("p", { class: "muted mono" }, `${c.file} · ${fmtBytes(c.size)}`));
   if (c.status === "queued" || c.status === "parsing") {
-    card.append(h("div", { class: "row" }, h("span", { class: "spinner" }), h("strong", null, c.status === "queued" ? "Waiting to parse…" : "Parsing the collection…")),
+    add(card, [h("div", { class: "row" }, h("span", { class: "spinner" }), h("strong", null, c.status === "queued" ? "Waiting to parse…" : "Parsing the collection…")),
       h("p", { class: "muted" }, "Extracting the archive, reading databases and logs, recovering deleted rows, carving swap and attributing actions. Large collections can take a few minutes."),
-      c.progress ? h("div", { class: "progress-line" }, c.progress) : null);
+      c.progress ? h("div", { class: "progress-line" }, c.progress) : null]);
   } else {
     const lead = {
       failed: "The parser could not finish this upload:",
       unsupported: "This upload was parsed, but there is nothing to show:",
     }[c.status] || "Parsing was interrupted.";
-    card.append(h("p", null, statusBadge(c)),
+    add(card, [h("p", null, statusBadge(c)),
       h("p", { class: "muted" }, lead),
       c.error ? h("div", { class: c.status === "unsupported" ? "error-box notice" : "error-box" }, c.error) : null,
       c.status === "unsupported" ? h("p", { class: "muted" }, "Upload a supported collection as a new case, or delete this one.") : null,
-      reparseForm(cur));
+      reparseForm(cur)]);
   }
   return card;
 }
