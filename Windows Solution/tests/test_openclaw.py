@@ -87,6 +87,31 @@ class OpenClawTests(unittest.TestCase):
         self.assertNotIn('synthetic-private-value', (self.out/'records.jsonl').read_text())
         self.assertTrue(validate_output(str(self.out))['valid'])
 
+    def test_content_blocks_become_text_and_thinking(self):
+        with closing(sqlite3.connect(self.db())) as conn:
+            conn.executemany('INSERT INTO transcript_events VALUES (?,?,?,0,NULL)', [
+                ('same-session', 50, json.dumps(event('q', None, 'user', [{'type': 'text', 'text': 'hello there'}]))),
+                ('same-session', 51, json.dumps(event('t', 'q', 'assistant', [
+                    {'type': 'thinking', 'thinking': 'The user greets me.'},
+                    {'type': 'text', 'text': 'Hello! How can I assist you today?'},
+                    {'type': 'toolCall', 'id': 'call-9', 'name': 'read', 'arguments': {'path': 'x'}},
+                    {'type': 'future_block', 'value': 'kept'}]))),
+                ('same-session', 52, json.dumps(event('o', 't', 'assistant', [{'type': 'toolCall', 'id': 'call-10', 'name': 'read'}])))])
+            conn.commit()
+        rows, _ = self.parse()
+        main = [r for r in rows if r['extra']['agent_id'] == 'main' and r['artifact_type'] == 'message']
+        self.assertTrue(any(r['content'] == 'hello there' for r in main))
+        reply = next(r for r in main if r['extra'].get('native_event_id') == 't')
+        self.assertTrue(reply['content'].startswith('Hello! How can I assist you today?'))
+        self.assertIn('future_block', reply['content'])
+        self.assertNotIn('toolCall', reply['content'])
+        self.assertEqual(reply['extra']['reasoning'], 'The user greets me.')
+        self.assertEqual(reply['extra']['content_blocks'], ['thinking', 'text', 'toolCall', 'future_block'])
+        only_tool = next(r for r in main if r['extra'].get('native_event_id') == 'o')
+        self.assertIsNone(only_tool['content'])
+        self.assertTrue(any(r['artifact_type'] == 'tool_call' and r['tool_call_id'] == 'call-9' for r in rows))
+        self.assertTrue(validate_output(str(self.out))['valid'])
+
     def test_archive_isolation_offsets_malformed_and_unknown_events(self):
         path = self.legacy([{'type':'session','id':'same-session'}, event('a',None,'assistant',[{'type':'toolCall','id':'call-1','name':'read'}]),
                             'broken-json', {'type':'future_event','id':'future','value':'preserved'}, event('r','a','toolResult','legacy',toolCallId='call-1')])

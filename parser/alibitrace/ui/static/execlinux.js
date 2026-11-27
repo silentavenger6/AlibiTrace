@@ -288,7 +288,7 @@ function renderLinuxExecution(body, ex) {
 
 /* One card on the Overview. */
 function linuxOverviewNote(ex) {
-  const title = h("div", { class: "section-title" }, h("h2", null, "Programs run on the host (Linux logs)"), h("a", { href: caseHash(state.cur.id, "execution") }, "Open Execution"));
+  const title = h("div", { class: "section-title" }, h("h2", null, "Programs run on the host (Linux logs)"));
   if (ex.error) return h("div", { class: "card card-pad section" }, title, h("p", { class: "dc-warn" }, `The system-log check failed: ${ex.error}`));
   const missing = ["audit", "pacct", "journal", "auth"].filter(k => ex.sources?.[k] && ex.sources[k].status !== "found")
     .map(k => `${ex.sources[k].label} (${ex.sources[k].status.replace(/_/g, " ")})`);

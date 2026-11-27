@@ -37,8 +37,9 @@ def make_kape(root: Path, tools=("PECmd.exe", "AmcacheParser.exe", "SrumECmd.exe
 class FakeTools:
     """Stands in for the EZ tools: records every call and writes a CSV for the tool to --csv."""
 
-    def __init__(self, fail=(), pf_rows=None, dirty_srum=False):
+    def __init__(self, fail=(), pf_rows=None, dirty_srum=False, srum_needs_repair=False, output=None):
         self.calls, self.fail, self.pf_rows, self.dirty_srum = [], set(fail), pf_rows, dirty_srum
+        self.srum_needs_repair, self.output = srum_needs_repair, output or {}
         self.recovered = False
 
     def __call__(self, argv, cwd, timeout):
@@ -47,10 +48,11 @@ class FakeTools:
         if "--version" in argv:
             return 0, f"{tool} 1.2.3.4"
         if tool == "esentutl":
-            self.recovered = True
+            if "/p" in argv or not self.srum_needs_repair:
+                self.recovered = True
             return 0, "Operation completed successfully"
         if tool in self.fail:
-            return 1, f"{tool}: boom"
+            return 1, self.output.get(tool, f"{tool}: boom")
         out = argv[argv.index("--csv") + 1]
         if tool == "PECmd.exe":
             write_csv(os.path.join(out, "1_PECmd_Output.csv"), PECMD_HEADER,
@@ -210,6 +212,26 @@ class Decide(Base):
         self.assertIn("esentutl /r sru /i", res["sources"]["srum"]["repairs"][0])
         esent = next(c for c in tools.calls if c[0][0] == "esentutl")
         self.assertTrue(esent[1].startswith(self.mdest))   # run in the copy's folder
+
+    @unittest.skipUnless(os.name == "nt", "esentutl is a Windows tool")
+    def test_dirty_srum_with_missing_logs_repaired_on_copy(self):
+        self.raw_all()
+        tools = FakeTools(dirty_srum=True, srum_needs_repair=True)
+        res = self.run_modules(tools)
+        self.assertEqual(res["sources"]["srum"]["status"], "generated")
+        self.assertIn("esentutl /p", res["sources"]["srum"]["repairs"][0])
+        repair = next(c for c in tools.calls if c[0][0] == "esentutl" and "/p" in c[0])
+        self.assertIn("/o", repair[0])                    # no confirmation prompt
+        self.assertTrue(repair[1].startswith(self.mdest))  # never on the evidence
+
+    def test_unknown_prefetch_version_is_explained(self):
+        self.raw_all()
+        out = ("C:\\x\\A.EXE-1.pf ==> (Unknown version '0000001F')\nC:\\x\\B.EXE-2.pf ==> (Unknown version '0000001F')")
+        res = self.run_modules(FakeTools(fail={"PECmd.exe"}, output={"PECmd.exe": out}))
+        err = res["sources"]["prefetch"]["error"]
+        self.assertIn("Prefetch format version 31", err)
+        self.assertIn("update PECmd", err)
+        self.assertNotIn("C:\\x", err)
 
 
 @unittest.skipUnless(os.path.isfile(os.path.join(FIXTURES, "build_windows_fixture.py")), "Windows fixture not present")

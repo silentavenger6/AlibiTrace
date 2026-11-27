@@ -39,6 +39,40 @@ def timestamp(value):
     return iso_from_aware_string(value) if isinstance(value, str) else None
 
 
+def split_content(content):
+    """A message's content as (text, thinking, block types).
+
+    OpenClaw stores content either as a string or as a list of typed blocks:
+    {"type": "text", "text": ...}, {"type": "thinking", "thinking": ...} and
+    {"type": "toolCall", ...}. Text blocks are joined, thinking is kept apart,
+    tool calls become their own records, and any other block stays visible as
+    JSON so nothing is silently dropped."""
+    if not isinstance(content, list):
+        return content, None, None
+    texts, thoughts, other, kinds = [], [], [], []
+    for block in content:
+        kind = block.get("type") if isinstance(block, dict) else type(block).__name__
+        kinds.append(kind if isinstance(kind, str) else "unknown")
+        if isinstance(block, str):
+            texts.append(block)
+        elif not isinstance(block, dict):
+            other.append(block)
+        elif kind == "text" and isinstance(block.get("text"), str):
+            texts.append(block["text"])
+        elif kind in ("thinking", "reasoning") and isinstance(block.get("thinking", block.get("text")), str):
+            thoughts.append(block.get("thinking", block.get("text")))
+        elif kind == "toolCall":
+            continue
+        elif kind == "image":
+            texts.append(f"[image{': ' + block['mimeType'] if isinstance(block.get('mimeType'), str) else ''}]")
+        else:
+            other.append(block)
+    if other:
+        texts.append(json.dumps(other, ensure_ascii=False, default=str))
+    body = "\n\n".join(t for t in texts if t) or None
+    return body, "\n\n".join(t for t in thoughts if t) or None, kinds
+
+
 def label(ctx, *sources):
     """Human session title; the full native row stays in extra.native_session."""
     for source in sources:
@@ -116,9 +150,15 @@ class Parser:
         if event.get("type") == "message" and isinstance(message, dict):
             role = message.get("role")
             content = message.get("content")
-            content_text, truncated = text(self.ctx, clean(self.ctx, content))
+            body, thinking, kinds = split_content(content)
+            content_text, truncated = text(self.ctx, clean(self.ctx, body))
+            blocks = {}
+            if kinds is not None:
+                blocks["content_blocks"] = kinds
+            if thinking:
+                blocks["reasoning"], blocks["reasoning_truncated"] = text(self.ctx, clean(self.ctx, thinking))
             r = self.emit("tool_result" if role in ("toolResult", "tool") else "message", session,
-                          extra={**details, "content_origin": "tool_output" if role in ("toolResult", "tool")
+                          extra={**details, **blocks, "content_origin": "tool_output" if role in ("toolResult", "tool")
                                  else "user_input" if role == "user" else "application_message"},
                           role=role if isinstance(role, str) else None, content=content_text,
                           content_truncated=truncated, model=message.get("model") if isinstance(message.get("model"), str) else None,

@@ -24,6 +24,8 @@ import sys
 import time
 from typing import Callable, Iterable, Optional
 
+from . import progress
+
 log = logging.getLogger("alibitrace")
 
 SOURCES = ("prefetch", "amcache", "srum", "mft", "usn")
@@ -239,12 +241,19 @@ def _run_source(source: str, raw: dict, root: str, bin_dir: str, out_root: str, 
             run(MODULE[source], argv)
             if not _csvs_of(source, out) and os.name == "nt" and shutil.which("esentutl"):
                 # A SRUDB.dat copied from a running system is usually "dirty". Replay its logs on the
-                # copy (never the evidence), then try again. esentutl /p is not run: it asks for
-                # confirmation in a dialog and can drop data.
+                # copy (never the evidence), then try again.
                 run("esentutl", ["esentutl", "/r", "sru", "/i"], cwd=copy_dir)
                 run(MODULE[source], argv)
                 if _csvs_of(source, out):
                     repairs.append("SRUDB.dat was dirty: recovered on a copy with esentutl /r sru /i")
+                else:
+                    # Log files missing from the collection: soft recovery cannot finish. Repair the
+                    # copy (/o: no confirmation prompt); it can drop damaged pages, so say so.
+                    run("esentutl", ["esentutl", "/p", os.path.basename(copy), "/o"], cwd=copy_dir)
+                    run(MODULE[source], argv)
+                    if _csvs_of(source, out):
+                        repairs.append("SRUDB.dat was dirty and its logs incomplete: repaired on a copy "
+                                       "with esentutl /p (damaged pages, if any, are dropped)")
         elif source == "mft":
             run(MODULE[source], [exe, "-f", item, "--csv", out, "--csvf", f"{_tag(_drive_of(item, root))}_MFT_Output.csv"])
         elif source == "usn":
@@ -256,8 +265,26 @@ def _run_source(source: str, raw: dict, root: str, bin_dir: str, out_root: str, 
         if csvs:
             made += csvs
         else:
-            errors.append(f"{_rel(item, root)}: {_tail(run.console[-1] if run.console else '') or 'no CSV written'}")
+            reason = _plain_error(source, run.console[-1] if run.console else "")
+            if reason not in errors:
+                errors.append(reason)
     return {"csvs": made, "errors": errors, "repairs": repairs}
+
+
+def _plain_error(source: str, text: str) -> str:
+    """One readable sentence for a tool's failure; the full output stays in <mdest>/logs."""
+    text = text or ""
+    versions = sorted(set(re.findall(r"Unknown version '([0-9A-Fa-f]+)'", text)))
+    if versions:
+        nums = ", ".join(str(int(v, 16)) for v in versions)
+        return (f"this PECmd cannot read Prefetch format version {nums} (newer Windows builds); "
+                "update PECmd in KAPE\\Modules\\bin (Get-ZimmermanTools) and parse again")
+    if source == "srum" and re.search(r"not shutdown cleanly|DirtyShutdown|dirty", text, re.I):
+        return "SRUDB.dat is dirty and could not be repaired on a copy (logs missing or damaged)"
+    if source == "amcache" and re.search(r"dirty", text, re.I):
+        return "Amcache.hve is dirty and could not be parsed even without its transaction logs"
+    last = _tail(text, 1)
+    return last[:160] or "no CSV written"
 
 
 def note_for(source: str, info: dict) -> str:
@@ -280,8 +307,7 @@ def note_for(source: str, info: dict) -> str:
     detail = f": {info['error']}" if info.get("error") else ""
     if st == "kape_failed":
         return f"raw {raw} collected, but {TOOL[source]} could not be run{detail}"
-    hint = " (the database may need esentutl /p on a copy)" if source == "srum" else ""
-    return f"raw {raw} collected, but {mod} produced no CSV{hint}{detail}"
+    return f"raw {raw} collected, but {mod} produced no CSV{detail}"
 
 
 def run_modules(root: str, mdest: str, existing: dict, kape: Optional[str] = None, enabled: bool = True,
@@ -338,7 +364,8 @@ def run_modules(root: str, mdest: str, existing: dict, kape: Optional[str] = Non
             log.info("Running KAPE modules: %s", ", ".join(modules))
             run = _Run(runner or _default_runner, os.path.join(mdest, "logs"), timeout)
             work = os.path.join(mdest, "_copies")
-            for s in todo:
+            for done, s in enumerate(todo):
+                progress.step(done, len(todo))
                 info = result["sources"][s]
                 exe = os.path.join(bin_dir, TOOL[s])
                 if TOOL[s] not in result["tool_versions"]:

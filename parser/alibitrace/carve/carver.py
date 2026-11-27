@@ -25,6 +25,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
+from .. import progress
 from ..apps import hermes_formats as fmt
 from ..context import ParseContext
 from ..schema import Record
@@ -114,7 +115,7 @@ class Carver:
         self.seen_results = {_norm(r.tool_result) for r in existing if r.artifact_type == "tool_result" and r.tool_result}
         self.seen_args = {(r.tool_name, _norm(r.tool_args)) for r in existing if r.artifact_type == "tool_call"}
 
-    def carve(self, path: str, display: str, provenance: str) -> tuple[list, dict]:
+    def carve(self, path: str, display: str, provenance: str, on_read=None) -> tuple[list, dict]:
         stats = {"file": display, "provenance": provenance, "bytes": 0, "hits": {}, "duplicates": 0,
                  "new_records": 0}
         records: list = []
@@ -141,6 +142,9 @@ class Carver:
                 stats["bytes"] += len(chunk)
                 base += len(chunk)
                 tail = window[-OVERLAP:] if not last else b""
+                if on_read:
+                    # position in the file as stored, so a compressed image is measured too
+                    on_read(getattr(fh, "fileobj", fh).tell())
                 if last:
                     break
         stats["sha256"] = sha.hexdigest()
@@ -339,9 +343,13 @@ def carve_all(ctx: ParseContext, records: list, swap: list, unallocated: list) -
     images += [(p, os.path.basename(p), "carved_unallocated") for p in unallocated]
     new = []
     ctx.summary.setdefault("carving", [])
-    for path, display, prov in images:
+    sizes = [os.path.getsize(p) for p, _, _ in images]
+    done = 0
+    for (path, display, prov), size in zip(images, sizes):
         started = datetime.now()
-        found, stats = carver.carve(path, display, prov)
+        found, stats = carver.carve(path, display, prov,
+                                    on_read=lambda pos, done=done: progress.step(done + pos, sum(sizes)))
+        done += size
         stats["seconds"] = round((datetime.now() - started).total_seconds(), 1)
         ctx.summary["carving"].append(stats)
         new += found

@@ -41,6 +41,7 @@ function statusBadge(c) {
     case "queued": return h("span", { class: "badge accent" }, "Queued");
     case "failed": return h("span", { class: "badge danger" }, "Failed");
     case "unsupported": return h("span", { class: "badge warn", title: "Parsed, but no supported agent data was found" }, "No agent data");
+    case "stopped": return h("span", { class: "badge warn" }, "Stopped");
     case "interrupted": return h("span", { class: "badge warn" }, "Interrupted");
     default: return h("span", { class: "badge" }, c.status);
   }
@@ -68,6 +69,7 @@ async function renderHome(app) {
   }
 }
 async function refreshCases() {
+  stopPolling();
   const wrap = $("#cases-table");
   if (!wrap) return;
   state.cases = await getJSON("/api/cases");
@@ -75,6 +77,31 @@ async function refreshCases() {
   if (state.cases.some(c => c.status === "queued" || c.status === "parsing")) {
     state.poll = setTimeout(() => { if (route().view === "home") refreshCases(); }, 2000);
   }
+}
+function miniProgress(p) {
+  const bar = h("div");
+  bar.style.setProperty("width", `${p.percent}%`);
+  return h("div", { title: p.line || null },
+    h("div", { class: "progress mini" }, bar),
+    h("div", { class: "faint" }, `${Math.floor(p.percent)}% · ${timeLeft(p.eta_seconds)}`));
+}
+function stopButton(c, cls, after) {
+  const button = h("button", { class: cls, type: "button" }, "Stop parsing");
+  button.addEventListener("click", async e => {
+    e.stopPropagation();
+    if (!confirm(`Stop parsing "${c.name}"?\n\nThe progress so far is discarded. The uploaded evidence is kept, so you can parse it again.`)) return;
+    button.disabled = true;
+    button.textContent = "Stopping…";
+    try {
+      await api(`/api/cases/${encodeURIComponent(c.id)}/stop`, { method: "POST" });
+      if (after) await after();
+    } catch (err) {
+      toast(err.message);
+      button.disabled = false;
+      button.textContent = "Stop parsing";
+    }
+  });
+  return button;
 }
 function casesTable() {
   const card = h("div", { class: "card", id: "cases-table" });
@@ -87,7 +114,7 @@ function casesTable() {
     const open = () => { location.hash = caseHash(c.id, "overview"); };
     return h("tr", { class: "click", onclick: open },
       h("td", null, h("div", { style: null }, h("strong", null, c.name)), h("div", { class: "faint mono" }, c.file)),
-      h("td", null, statusBadge(c), c.status === "parsing" && c.progress ? h("div", { class: "faint", title: c.progress }, clip(c.progress, 70)) : null,
+      h("td", null, statusBadge(c), c.status === "parsing" && c.progress ? miniProgress(c.progress) : null,
         c.status === "failed" || c.status === "unsupported" ? h("div", { class: "faint", title: c.error }, clip(firstLine(c.error), 90)) : null),
       h("td", null, res.host || h("span", { class: "faint" }, "–")),
       h("td", { class: "nowrap" }, res.sessions != null ? fmtN(res.sessions) : "–"),
@@ -95,10 +122,9 @@ function casesTable() {
       h("td", { class: "nowrap" }, res.records != null ? fmtN(res.records) : "–"),
       h("td", { class: "nowrap muted" }, fmtBytes(c.size)),
       h("td", { class: "nowrap muted" }, new Date(c.created_utc).toLocaleString()),
-      h("td", { class: "nowrap" }, h("button", {
-        class: "btn tiny danger", type: "button", disabled: c.status === "parsing" || c.status === "queued",
-        onclick: e => { e.stopPropagation(); deleteCase(c); },
-      }, "Delete")));
+      h("td", { class: "nowrap" }, c.status === "parsing" || c.status === "queued"
+        ? stopButton(c, "btn tiny", refreshCases)
+        : h("button", { class: "btn tiny danger", type: "button", onclick: e => { e.stopPropagation(); deleteCase(c); } }, "Delete")));
   });
   card.append(h("div", { class: "table-wrap" }, h("table", { class: "table" },
     h("thead", null, h("tr", null, ["Case", "Status", "Host", "Sessions", "Actions", "Records", "Size", "Uploaded", ""].map(t => h("th", null, t)))),
@@ -205,14 +231,11 @@ async function renderCase(app, r) {
   page.append(h("a", { class: "back", href: "#/" }, "← All cases"));
 
   if (c.status !== "ready") {
-    page.append(caseStatus(cur));
+    const busy = c.status === "queued" || c.status === "parsing";
+    const view = busy ? parseProgress() : null;
+    page.append(caseStatus(cur, view));
     app.replaceChildren(page);
-    if (c.status === "queued" || c.status === "parsing") {
-      state.poll = setTimeout(async () => {
-        const rr = route();
-        if (rr.view === "case" && rr.id === r.id) { await loadCase(r.id); render(); }
-      }, 1500);
-    }
+    if (view) { view.update(c); followParse(r.id, view); }
     return;
   }
 
@@ -235,9 +258,7 @@ async function renderCase(app, r) {
     ["overview", "Overview", null],
     ["conversations", "Conversations", idx.sessionList.length],
   ];
-  if (sm.execution) tabs.push(["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
-  else if (sm.linux_logs && !sm.linux_logs.error) tabs.push(["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
-  // an old link to a tab that no longer exists (Actions, Timeline) opens the overview
+  // an old link to a tab that no longer exists (Actions, Timeline, Execution) opens the overview
   if (r.tab !== "record" && !tabs.some(([t]) => t === r.tab)) r = { ...r, tab: "overview" };
   const tabBar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([t, label, n]) =>
     h("a", { class: "tab", role: "tab", href: caseHash(r.id, t), "aria-selected": String(r.tab === t) }, label, n != null ? h("span", { class: "count" }, fmtN(n)) : null)));
@@ -270,22 +291,39 @@ async function renderCase(app, r) {
     // switching sessions: start the new one at its top, without moving the session list on screen
     const conv = $(".conv", body);
     if (oldList && conv) return Math.max(0, Math.min(y, conv.getBoundingClientRect().top + window.scrollY - 68));
-  } else if (r.tab === "execution") renderExecution(body);
-  else renderOverview(body);
+  } else renderOverview(body);
 }
 
-function caseStatus(cur) {
+/* Poll a case being parsed, updating the progress panel in place so its animation is not restarted. */
+function followParse(id, view) {
+  state.poll = setTimeout(async () => {
+    const here = () => view.el.isConnected && route().view === "case" && route().id === id;
+    if (!here()) return;
+    let c;
+    try { c = (await getJSON(`/api/cases/${encodeURIComponent(id)}`)).case; } catch { c = null; }
+    if (!here()) return;
+    if (!c || c.status === "queued" || c.status === "parsing") {
+      if (c) view.update(c);
+      followParse(id, view);
+      return;
+    }
+    if (c.status === "ready") await view.finish();
+    if (here()) render();
+  }, 1000);
+}
+
+function caseStatus(cur, view) {
   const c = cur.case;
   const card = h("div", { class: "card status-card" });
   card.append(h("h1", null, c.name), h("p", { class: "muted mono" }, `${c.file} · ${fmtBytes(c.size)}`));
-  if (c.status === "queued" || c.status === "parsing") {
-    add(card, [h("div", { class: "row" }, h("span", { class: "spinner" }), h("strong", null, c.status === "queued" ? "Waiting to parse…" : "Parsing the collection…")),
-      h("p", { class: "muted" }, "Extracting the archive, reading databases and logs, recovering deleted rows, carving swap and attributing actions. Large collections can take a few minutes."),
-      c.progress ? h("div", { class: "progress-line" }, c.progress) : null]);
+  if (view) {
+    // followParse notices the new status and redraws the page
+    card.append(view.el, h("div", { class: "row section" }, stopButton(c, "btn danger")));
   } else {
     const lead = {
       failed: "The parser could not finish this upload:",
       unsupported: "This upload was parsed, but there is nothing to show:",
+      stopped: "You stopped this parse. The uploaded evidence is kept.",
     }[c.status] || "Parsing was interrupted.";
     add(card, [h("p", null, statusBadge(c)),
       h("p", { class: "muted" }, lead),

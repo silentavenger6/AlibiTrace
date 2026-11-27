@@ -16,6 +16,8 @@ import math
 import os
 import re
 
+from . import progress
+
 TRANSFORMER_NAME = "prompt_risk_transformer"
 
 
@@ -316,7 +318,8 @@ def scan_prompts(records) -> dict | None:
         groups.setdefault(key, (text, []))[1].append(r)
         notes[key] = notes.get(key, 0) + removed
     flagged, by_cat, scores = [], {}, {}
-    for key, (text, rs) in groups.items():
+    for done, (key, (text, rs)) in enumerate(groups.items()):
+        progress.step(done, len(groups))
         readings = {}
         for r in rs:
             ctx = contexts.get(r.record_id, [])

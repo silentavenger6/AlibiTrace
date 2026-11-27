@@ -234,15 +234,8 @@ function ovMissing(cur) {
 
 function ovMetrics(cur, bursts, tl, details) {
   const sm = cur.summary || {}, pr = sm.prompt_risk;
-  const go = (b, focus) => { if (tl.pick && b) { tl.pick(b, focus); tl.scrollIntoView({ behavior: "smooth", block: "start" }); } };
-  // step through a list on each click: "2 of 5"
-  const stepper = (name, list, onStep, sub, describe) => () => {
-    const o = state.ov.cycle;
-    const i = (o[name] ?? -1) + 1 >= list.length ? 0 : (o[name] ?? -1) + 1;
-    o[name] = i;
-    onStep(list[i]);
-    if (list.length > 1 && sub) sub.textContent = `${i + 1} of ${list.length}${describe ? " · " + describe(list[i]) : ""} · click for the next`;
-  };
+  // a clickable card opens a review of its items: Prev / Next live in the conversation header (ovTimeline), not on the card
+  const review = spec => () => { if (tl.review) tl.review(spec); };
   const card = ({ v, unit, label, sub, col, tip, onclick }) => {
     const subEl = ovH("div", { class: "ov-ms" }, sub);
     const el = ovH(onclick ? "button" : "div", { class: `ov-mcard${onclick ? " go" : ""}`, type: onclick ? "button" : null, style: col ? `--mc:${col}` : null, title: tip || null },
@@ -251,9 +244,9 @@ function ovMetrics(cur, bursts, tl, details) {
   };
   const cards = [];
 
-  // 1. highest prompt risk: steps through the flagged prompts, highest first
+  // 1. case risk score: how malicious the case looks, i.e. the score of its most malicious prompt; reviews the flagged prompts
   if (!pr) {
-    cards.push(card({ v: "–", label: "Highest prompt risk", sub: pr === null ? "the prompt classifier was not available when this case was parsed" : "parsed before prompts were scored; parse again",
+    cards.push(card({ v: "–", label: "Case risk score", sub: pr === null ? "the prompt classifier was not available when this case was parsed" : "parsed before prompts were scored; parse again",
       tip: "Install the classifier (parser\\run_ui.ps1), then use Parse again under Case details." }));
   } else {
     const seen = new Set(), hits = [];
@@ -269,9 +262,13 @@ function ovMetrics(cur, bursts, tl, details) {
     const flagged = hits.filter(x => x.risk.flagged), top = hits[0];
     const col = top ? (top.risk.high ? "var(--danger)" : top.risk.flagged ? "var(--warn)" : "") : "";
     const list = flagged.length ? flagged : top ? [top] : [];
-    const c = card({ v: top ? top.risk.score : "–", unit: "/100", label: "Highest prompt risk", col, tip: ovRiskTip(pr), onclick: list.length > 0,
+    const c = card({ v: top ? top.risk.score : "–", unit: "/100", label: "Case risk score", col, onclick: list.length > 0,
+      tip: `How malicious this case looks: the score of its most malicious prompt.\n${ovRiskTip(pr)}${list.length ? "\nClick to review the flagged prompts, highest first." : ""}`,
       sub: `${fmtN(pr.flagged_total)} of ${fmtN(pr.prompts_scanned)} prompts flagged${top?.risk.flagged ? " · " + top.risk.label : ""}` });
-    if (list.length) c.set(stepper("risk", list, x => go(x.b, x.e.r.record_id), list.length > 1 ? c.subEl : null, x => `${x.risk.score} ${x.risk.label}`));
+    // the list shows each prompt text once, so it can be shorter than the flagged count
+    const repeats = flagged.length && pr.flagged_total > flagged.length ? `each text once (${fmtN(pr.flagged_total)} flagged, some repeated)` : "";
+    if (list.length) c.set(review({ name: "risk", title: flagged.length ? "Flagged prompt" : "Highest-scoring prompt", color: col || "var(--accent)",
+      list, target: x => [x.b, x.e.r.record_id], describe: x => `${x.risk.score}/100 · ${x.risk.label}`, note: repeats || "highest score first" }));
     cards.push(c);
   }
 
@@ -298,16 +295,15 @@ function ovMetrics(cur, bursts, tl, details) {
   const ch = card({ v: fmtN(writes.length + cmds.length), label: "Changes by the agent", col: writes.length + cmds.length ? "var(--warn)" : "",
     sub: `${fmtN(writes.length)} file change${writes.length === 1 ? "" : "s"} · ${fmtN(cmds.length)} command${cmds.length === 1 ? "" : "s"}${cmdFail ? ` (${fmtN(cmdFail)} failed)` : ""}${ran ? ` · ${fmtN(ran)} written program${ran === 1 ? "" : "s"} ran` : ""}`,
     tip: "Files the agent wrote, created, moved or deleted, and shell commands it ran", onclick: chB.length > 0 });
-  if (chB.length) ch.set(stepper("changes", chB, b => go(b), chB.length > 1 ? ch.subEl : null, ovBurstLabel));
+  if (chB.length) ch.set(review({ name: "changes", title: "Burst with changes", color: "var(--warn)", list: chB,
+    target: b => [b, b.ev.find(e => ovIsWrite(e.r) || ovIsCommand(e.r))?.r.record_id],
+    describe: b => `${ovBurstLabel(b)} · ${[b.writes ? `${fmtN(b.writes)} write${b.writes > 1 ? "s" : ""}` : "", b.commands ? `${fmtN(b.commands)} command${b.commands > 1 ? "s" : ""}` : ""].filter(Boolean).join(", ")}` }));
   const gone = bursts.flatMap(b => b.ev.filter(e => e.k === "file" && ovMissingFile(e.r)).map(e => ({ b, e })));
   if (gone.length) {
-    const chip = ovH("button", { class: "verdict danger ov-gone", type: "button", title: "Files in the agent's actions that were not on disk at collection. Click to step through them." },
+    const chip = ovH("button", { class: "verdict danger ov-gone", type: "button", title: "Files in the agent's actions that were not on disk at collection. Click to review them." },
       `✗ ${fmtN(gone.length)} missing`);
-    const step = stepper("gone", gone, x => go(x.b, x.e.r.record_id));
-    chip.addEventListener("click", () => {
-      step();
-      if (gone.length > 1) chip.textContent = `✗ ${fmtN(state.ov.cycle.gone + 1)} of ${fmtN(gone.length)} missing`;
-    });
+    chip.addEventListener("click", review({ name: "gone", title: "Missing file", color: "var(--danger)", list: gone,
+      target: x => [x.b, x.e.r.record_id], describe: x => clip(x.e.r.extra?.path || x.e.r.content || "", 80) }));
     ch.el = ovH("div", { class: "ov-mwrap" }, ch.el, chip);     // a button cannot hold another button
   }
   cards.push(ch);
@@ -317,7 +313,8 @@ function ovMetrics(cur, bursts, tl, details) {
   const recB = [...bursts].filter(b => b.rec).sort((a, b) => b.rec - a.rec);
   const rc = card({ v: fmtN(rec), label: "Deleted records recovered", col: rec ? "var(--rec)" : "",
     sub: recB.length ? `most from ${ovBurstLabel(recB[0])}` : rec ? "none of them carry a time" : "nothing deleted was found", onclick: recB.length > 0 });
-  if (recB.length) rc.set(stepper("rec", recB, b => go(b), recB.length > 1 ? rc.subEl : null, b => `${fmtN(b.rec)} in ${ovBurstLabel(b)}`));
+  if (recB.length) rc.set(review({ name: "rec", title: "Burst with recovered records", color: "var(--rec)", list: recB,
+    target: b => [b, b.ev.find(e => ovRecovered(e.r))?.r.record_id], describe: b => `${fmtN(b.rec)} in ${ovBurstLabel(b)}`, note: "most recovered first" }));
   cards.push(rc);
 
   // 6. evidence missing
@@ -541,8 +538,8 @@ function ovTimeline(cur, bursts) {
       const item = ovH("div", { class: "ov-item", "data-key": b.key, role: "button", tabindex: "0", "aria-pressed": String(b === sel),
         "aria-label": `${ovBurstLabel(b)}: ${b.first ? oneLine(ovSplitNote(b.first.r.content).text).slice(0, 80) : "no prompt"}` },
         ovH("span", { class: `ov-dot${ovNotable(b) ? " flag" : ""}`, style: `--c:${ovColor(b.app)}` }), ovCard(b, b === sel));
-      item.addEventListener("click", () => pick(b, b));
-      item.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(b, b); } });
+      item.addEventListener("click", () => browse(b, b));
+      item.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); browse(b, b); } });
       list.append(item);
     });
     if (!bs.length) list.append(ovH("div", { class: "faint" }, "Every app is filtered out."));
@@ -551,11 +548,44 @@ function ovTimeline(cur, bursts) {
     rail.scrollTop = keep;
   }
 
+  // the review a metric card opened: Prev / Next in the conversation header, so the analyst never scrolls back to the card
+  let nav = null;
+  function navBar(active) {
+    const n = nav.list.length, x = nav.list[nav.i];
+    const btn = (label, key, d) => ovH("button", { class: "btn small", type: "button", title: `${label} (${key})`, onclick: () => navGo(nav.i + d) },
+      label, ovH("kbd", null, key));
+    return ovH("div", { class: "ov-nav", role: "group", "aria-label": `${nav.title}s`, style: `--nav-c:${nav.color}` },
+      ovH("span", { class: "ov-nav-what" }, `${nav.title} ${fmtN(nav.i + 1)} of ${fmtN(n)}`),
+      nav.describe ? ovH("span", { class: "ov-nav-desc" }, nav.describe(x)) : null,
+      nav.note ? ovH("span", { class: "ov-nav-sub" }, nav.note) : null,
+      ovH("span", { class: "ov-nav-btns" },
+        n > 1 ? [btn("‹ Prev", "[", -1), btn("Next ›", "]", 1)] : null,
+        ovH("button", { class: "btn small ghost", type: "button", title: "Close the review (Esc)", "aria-label": "Close the review", onclick: navClose }, "✕")));
+  }
+  function navGo(i) {
+    const n = nav.list.length;
+    nav.i = ((i % n) + n) % n;
+    o.cycle[nav.name] = nav.i;
+    const [b, focusId] = nav.target(nav.list[nav.i]);
+    reveal(b, focusId);
+  }
+  function navClose() {
+    nav = null;
+    pane.querySelector(".ov-nav")?.remove();
+  }
+  // the analyst picked something themselves (a timeline card or an app tab): that ends the review.
+  // Its position is kept in o.cycle, so clicking the metric card again resumes where it was left.
+  function browse(anchor, active) {
+    nav = null;
+    pick(anchor, active);
+  }
+
   function pick(anchor, active, focusId) {
     sel = active;
     o.sel = anchor.key;
     draw();
-    pane.replaceChildren(...ovPanel(cur, anchor, active, (a, b) => pick(a, b)));
+    pane.replaceChildren(...ovPanel(cur, anchor, active, browse));
+    if (nav) pane.querySelector(".ov-chathead")?.append(navBar(active));
     pane.scrollTop = 0;
     requestAnimationFrame(() => {
       const it = rail.querySelector(`.ov-item[data-key="${CSS.escape(active.key)}"]`);
@@ -565,7 +595,7 @@ function ovTimeline(cur, bursts) {
         if (el) {
           el.closest("details")?.setAttribute("open", "");
           pane.scrollTop = el.offsetTop - pane.clientHeight / 3;
-          el.classList.add("ov-flash");
+          el.classList.add("ov-flash", "ov-cur");     // ov-cur stays, so it is clear which item is under review
         }
       }
     });
@@ -595,14 +625,39 @@ function ovTimeline(cur, bursts) {
   });
 
   const root = ovH("div", { class: "ov-timeline" }, filter, split);
-  root.pick = (b, focusId) => {
+  function reveal(b, focusId) {
     if (o.hidden.has(b.app)) {
-      o.hidden.delete(b.app);
       filter.querySelectorAll(".ov-fchip").forEach(x => { x.classList.add("on"); x.setAttribute("aria-pressed", "true"); });
       o.hidden.clear();
     }
     pick(b, b, focusId);
+  }
+  root.pick = reveal;
+  // a metric card was clicked: open its review where it was left (or at the first item), and bring the timeline into view
+  root.review = spec => {
+    if (!spec.list.length) return;
+    const at = nav?.name === spec.name ? nav.i : o.cycle[spec.name] ?? 0;
+    nav = { ...spec, i: Math.min(at, spec.list.length - 1) };
+    navGo(nav.i);
+    root.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  // keys while a review is open: [ previous, ] next, Esc closes. One listener for the page; it acts on the current timeline.
+  o.navKeys = e => {
+    if (!nav || !root.isConnected) return false;
+    if (e.key === "[") navGo(nav.i - 1);
+    else if (e.key === "]") navGo(nav.i + 1);
+    else if (e.key === "Escape") navClose();
+    else return false;
+    return true;
+  };
+  if (!window._ovNavKeys) {
+    window._ovNavKeys = true;
+    document.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (document.getElementById("drawer")?.hidden === false) return;     // the record drawer has its own Esc
+      if (state.ov?.navKeys?.(e)) e.preventDefault();
+    });
+  }
   const first = bursts.find(b => b.key === o.sel) || bursts.find(b => !o.hidden.has(b.app)) || bursts[0];
   pick(first, first);
   return root;

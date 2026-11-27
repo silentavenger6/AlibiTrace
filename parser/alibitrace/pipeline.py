@@ -11,7 +11,7 @@ import tempfile
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import __version__
+from . import __version__, progress
 from .apps import hermes
 from .apps.registry import adapters, discover
 from .attribution import attribute
@@ -228,6 +228,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
     ws = workspace or tempfile.mkdtemp(prefix="alibitrace_")
     os.makedirs(ws, exist_ok=True)
     try:
+        progress.plan("linux")      # until the collection says which platform it is from
+        progress.stage("open")
         source = open_input(input_path, ws, original_root, input_format)
         ctx = ParseContext(source=source, workspace=ws, recover=recover, redactor=Redactor(not show_secrets))
         ctx.extra_hermes_homes += [h.replace("\\", "/").rstrip("/") for h in (hermes_homes or [])]
@@ -247,13 +249,25 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         else:
             ctx.tz = collected_timezone(source)
 
+        skip = set()
+        if source.os != "windows":
+            skip.add("kape")
+            if not system_logs:
+                skip.add("execution")
+        if not carve:
+            skip.add("carve")
+        progress.plan(source.os, skip)
+
         fs_evidence = list(fs_evidence or [])
         if not scan_only:
+            if source.os == "windows":
+                progress.stage("kape")
             # Before the file and execution checks, which read the CSVs this produces. The CSVs live
             # in the workspace and are read (and hashed) during this run.
             mdest = _run_kape_modules(ctx, source, ws, out_dir, fs_evidence, kape, use_kape)
             if mdest:
                 fs_evidence.append(mdest)
+        progress.stage("read")
         if source.os != "windows":
             system.prepass(ctx)
         discovered = [(name, module, discover(name, module, ctx)) for name, module in selected]
@@ -263,7 +277,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         manifest["applications"] = {name: {"roots": spec.roots, "application_version": None}
                                     for name, _, spec in discovered}
         records = []
-        for name, module, spec in discovered:
+        for done, (name, module, spec) in enumerate(discovered):
+            progress.step(done, len(discovered) + 1)
             if not spec.roots:
                 # Auto/all mode stays quiet for absent optional apps when another app is found.
                 if app != "all" or not any(s.roots for _, _, s in discovered):
@@ -274,7 +289,9 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         if not scan_only and source.os != "windows":
             records += system.collect(ctx)
         if carve and not scan_only:
+            progress.stage("carve")
             records += carve_all(ctx, records, swap or [], unallocated or [])
+        progress.stage("link")
         assign_ids(records)
         # One attribution method for Linux (UAC) and Windows (KAPE) evidence: it works on records
         # alone. It adds log-only tool calls, so the record list is rebuilt from its output.
@@ -299,9 +316,12 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             # After attribution, so tool calls it rebuilds from logs are checked too; the file
             # records the check adds copy their call's attribution.
             from .filecheck import check_files
+            progress.stage("files")
             ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os,
                                                      _ntfs_loader(ctx, source, out_dir, fs_evidence or []))
             assign_ids(records)
+            if source.os == "windows" or system_logs:
+                progress.stage("execution")
             if source.os == "windows":
                 # After the file check, so programs the agent wrote are known by their resolved path.
                 ctx.summary["execution"] = _execution_check(ctx, source, out_dir, fs_evidence or [], records)
@@ -311,6 +331,7 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
                 ctx.summary["linux_logs"] = _linux_logs_check(ctx, records, swap or [], unallocated or [], carve)
                 assign_ids(records)
                 _finish_linux_summary(ctx.summary["linux_logs"])
+        progress.stage("scan")
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
         from .gaps import find_gaps
@@ -320,13 +341,16 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         from .keywords import find_keywords
         keywords = find_keywords(records)
         from .prompt_risk import scan_prompts
+        progress.stage("classify")
         prompt_risk = scan_prompts(records)
+        progress.stage("write")
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))
 
         # Include OS context sources as well as the scoped application inventory.
         inventoried = {f["original_path"] for f in manifest["files"]}
-        for record in records:
+        for done, record in enumerate(records):
+            progress.step(done, len(records) * 2)    # the second half is writing the files
             path = record.source_original_path
             if path and path not in inventoried and source.isfile(path):
                 manifest["files"].append({"original_path": path, "collected_path": source.display_path(path),

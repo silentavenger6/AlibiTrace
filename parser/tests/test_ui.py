@@ -18,7 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fix
 
 from build_fixtures import S_INJECT, build_hermes_home  # noqa: E402
 
-from alibitrace.ui.server import _parser_command, extract_zip, make_server  # noqa: E402
+from alibitrace import progress  # noqa: E402
+from alibitrace.ui.server import (CaseStore, _parser_command, expected_duration, extract_zip,  # noqa: E402
+                                  make_server, seconds_left)
 
 ARCHIVE_NAME = "uac-ubuntu-vm-linux-20261026130000"
 COLLECTION_FILES = (("alibitrace/system/date.txt", b"Mon, 26 Oct 2026 21:00:00 +0800\n"),
@@ -36,6 +38,95 @@ class UiMergeIntegrationTests(unittest.TestCase):
         with patch("sys.frozen", True, create=True), patch("sys.executable", "AlibiTrace.exe"):
             self.assertEqual(_parser_command("evidence with spaces", "report with spaces"),
                              ["AlibiTrace.exe", "parse", "evidence with spaces", "-o", "report with spaces"])
+
+
+class ParseProgressTests(unittest.TestCase):
+    def test_percent_rises_through_the_stages_and_ends_at_100(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "progress.jsonl")
+            with patch.dict(os.environ, {progress.ENV: path}):
+                progress.plan("windows", skip={"carve"})
+                for name in progress.WEIGHTS["windows"]:
+                    if name != "carve":
+                        progress.stage(name)
+                progress.step(1, 1)
+                progress._emit(1.0, force=True)
+            with open(path, encoding="utf-8") as fh:
+                lines = [json.loads(line) for line in fh]
+        percents = [line["percent"] for line in lines]
+        self.assertEqual(percents, sorted(percents))
+        self.assertEqual((percents[0], percents[-1]), (0.0, 100.0))
+        self.assertNotIn("carve", lines[0]["stages"])
+
+    def test_first_guess_prefers_the_same_evidence_then_the_usual_rate(self):
+        case = {"id": "new", "sha256": "a", "size": 200}
+        other = {"id": "1", "sha256": "b", "size": 100, "parse_seconds": 10}
+        same = {"id": "2", "sha256": "a", "size": 200, "status": "ready",
+                "parse_started_utc": "2026-01-01T00:00:00Z", "parse_finished_utc": "2026-01-01T00:01:30Z"}
+        self.assertIsNone(expected_duration(case, []))
+        self.assertEqual(expected_duration(case, [other]), 20)
+        self.assertEqual(expected_duration(case, [other, same]), 90)
+
+    def test_time_left(self):
+        self.assertIsNone(seconds_left(0, 3, None))
+        self.assertEqual(seconds_left(0, 10, 60), 50)
+        self.assertEqual(seconds_left(50, 40, 60), 40)       # this run's own pace takes over
+
+
+class StopParseTests(unittest.TestCase):
+    # a stand-in parser: leaves a temporary file, starts a child tool and never finishes
+    SLOW = ("import os, subprocess, sys, tempfile, time\n"
+            "tempfile.mkstemp()\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "with open(sys.argv[1], 'w') as fh: fh.write(str(child.pid))\n"
+            "time.sleep(60)\n")
+
+    def until(self, check, timeout=30):
+        deadline = time.time() + timeout
+        while not check():
+            self.assertLess(time.time(), deadline, "timed out")
+            time.sleep(0.05)
+
+    def test_stop_ends_a_running_parse_and_removes_a_queued_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "child.pid")
+            command = lambda *_: [sys.executable, "-c", self.SLOW, marker]  # noqa: E731
+            with patch("alibitrace.ui.server._parser_command", command):
+                store = CaseStore(os.path.join(tmp, "cases"))
+                first = store.create("a.tar.gz", io.BytesIO(b"x"), 1)["id"]
+                second = store.create("b.tar.gz", io.BytesIO(b"y"), 1)["id"]
+                self.until(lambda: os.path.exists(marker) and os.path.getsize(marker))
+                self.assertEqual(store.stop(second)["status"], "stopped")
+                store.stop(first)
+                self.until(lambda: store.get(first)["status"] == "stopped" and not store._running)
+            for cid in (first, second):
+                self.assertEqual(store.get(cid)["status"], "stopped")
+                self.assertTrue(os.listdir(store.path(cid, "evidence")))      # the upload is kept
+                self.assertFalse(os.path.exists(store.path(cid, "tmp")))
+            with self.assertRaises(ValueError):
+                store.stop(first)
+            store.delete(first)
+
+    def test_stop_while_unpacking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            started, release = threading.Event(), threading.Event()
+
+            def slow_extract(_archive, _dest, on_progress):
+                started.set()
+                release.wait(30)
+                on_progress(0.5)
+                return 1
+
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as zf:
+                zf.writestr("a.txt", b"x")
+            with patch("alibitrace.ui.server.extract_zip", slow_extract):
+                store = CaseStore(os.path.join(tmp, "cases"))
+                cid = store.create("a.zip", io.BytesIO(data.getvalue()), len(data.getvalue()))["id"]
+                self.assertTrue(started.wait(30))
+                store.stop(cid)
+                release.set()
+                self.until(lambda: store.get(cid)["status"] == "stopped" and not store._running)
 
 
 class UiServerTests(unittest.TestCase):
@@ -199,7 +290,8 @@ class UiServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"AlibiTrace", body)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
-        for name in ("core.js", "render.js", "shell.js", "overview.js", "conversations.js", "drawer.js", "main.js", "app.css"):
+        for name in ("core.js", "render.js", "shell.js", "overview.js", "conversations.js", "drawer.js", "progressview.js", "main.js",
+                     "app.css"):
             status, _, _ = self.request("GET", f"/static/{name}")
             self.assertEqual(status, 200, name)
         status, _, body = self.request("GET", "/api/info")

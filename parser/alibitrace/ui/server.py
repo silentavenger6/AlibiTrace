@@ -26,6 +26,7 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -38,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import __version__
+from .. import __version__, progress
 from ..inputs.uac import _safe_component
 from ..schema import ARTIFACT_TYPE_HELP, ATTRIBUTION_BASIS_HELP, ATTRIBUTION_HELP, PROVENANCE_HELP
 
@@ -89,12 +90,17 @@ def _parser_command(input_path: str, out: str) -> list[str]:
     return prefix + ["parse", input_path, "-o", out]
 
 
-def extract_zip(archive: str, dest: str) -> int:
+def extract_zip(archive: str, dest: str, on_progress=None) -> int:
     """Extract a zip collection, refusing members that would land outside ``dest``."""
     root = os.path.abspath(dest)
     count = 0
     with zipfile.ZipFile(archive) as zf:
-        for info in zf.infolist():
+        members = zf.infolist()
+        total, done = sum(i.file_size for i in members), 0
+        for info in members:
+            if on_progress and total:
+                on_progress(done / total)
+            done += info.file_size
             name = info.filename.replace("\\", "/")
             parts = [p for p in name.split("/") if p not in ("", ".")]
             if not parts or ".." in parts or re.match(r"^[A-Za-z]:", parts[0]):
@@ -110,6 +116,49 @@ def extract_zip(archive: str, dest: str) -> int:
                 shutil.copyfileobj(src, dst, CHUNK)
             count += 1
     return count
+
+
+EXTRACT_SHARE = 3.0      # percent of the progress bar for unpacking a zip, before the parser starts
+EXTRAPOLATE_FROM = 30.0  # percent done after which this run's own pace predicts the rest
+
+
+def _utc_seconds(stamp: Optional[str]) -> Optional[float]:
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_duration(case: dict) -> Optional[float]:
+    """How long this case's last successful parse took."""
+    if case.get("parse_seconds"):
+        return case["parse_seconds"]
+    if case.get("status") != "ready":
+        return None
+    start, end = _utc_seconds(case.get("parse_started_utc")), _utc_seconds(case.get("parse_finished_utc"))
+    return end - start if start is not None and end is not None and end > start else None
+
+
+def expected_duration(case: dict, cases: list) -> Optional[float]:
+    """A first guess from earlier parses: the same evidence if it was parsed before, else the usual
+    time per byte of the other cases."""
+    others = [c for c in cases if c.get("id") != case.get("id")]
+    timed = [(c, parse_duration(c)) for c in [case] + others]
+    timed = [(c, d) for c, d in timed if d]
+    for c, d in timed:
+        if c.get("sha256") == case.get("sha256"):
+            return d
+    rates = sorted(d / c["size"] for c, d in timed if c.get("size"))
+    return rates[len(rates) // 2] * case.get("size", 0) if rates else None
+
+
+def seconds_left(percent: float, elapsed: float, expected: Optional[float]) -> Optional[int]:
+    """Estimated seconds until the parse finishes, or None while there is nothing to go on."""
+    if expected and elapsed < expected and percent < EXTRAPOLATE_FROM:
+        return round(expected - elapsed)
+    if percent >= EXTRAPOLATE_FROM or (percent >= 8 and elapsed >= 5):
+        return round(elapsed * (100 - percent) / percent)
+    return None
 
 
 AGENT_TYPES = ("session", "message", "tool_call", "prompt_history")
@@ -170,6 +219,26 @@ def failure_message(tail: str, code: int) -> str:
     return tail or f"the parser exited with code {code}"
 
 
+class ParseStopped(Exception):
+    """The user stopped the parse under way."""
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """End the parser and every tool it started (KAPE's modules run as its children)."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=30)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)     # the parser leads its own process group
+    except (OSError, subprocess.SubprocessError):
+        log.warning("could not end the parser's process tree", exc_info=True)
+    if proc.poll() is None:
+        proc.kill()
+
+
 class CaseStore:
     """Case folders on disk plus a single background worker that parses them in order."""
 
@@ -177,9 +246,11 @@ class CaseStore:
         self.root = os.path.abspath(root)
         os.makedirs(self.root, exist_ok=True)
         self._lock = threading.Lock()
+        self._running: dict = {}      # case id -> timing and unpacking state of the parse under way
         self._queue: "queue.Queue[str]" = queue.Queue()
         for case in self.list():
             if case.get("status") in ("queued", "parsing"):
+                shutil.rmtree(self.path(case["id"], "tmp"), ignore_errors=True)
                 self._update(case["id"], status="interrupted",
                              error="The UI stopped before this case finished parsing. Parse it again.")
         threading.Thread(target=self._worker, name="alibitrace-parse", daemon=True).start()
@@ -289,13 +360,70 @@ class CaseStore:
         self._queue.put(cid)
         return case
 
+    def stop(self, cid: str) -> dict:
+        """Take a case out of the queue, or end its parse. A running parse becomes "stopped" once the
+        worker has seen it end and cleared what it had written."""
+        with self._lock:
+            case = self.get(cid)
+            if case.get("status") == "queued":
+                case.update(status="stopped", error=None)
+                self._write(case)
+                return case
+            run = self._running.get(cid)
+            if case.get("status") != "parsing" or run is None:
+                raise ValueError("this case is not being parsed")
+            run["stop"].set()
+            proc = run.get("proc")
+        if proc:
+            kill_tree(proc)
+        return case
+
+    def stop_all(self) -> None:
+        """End the parse under way, so closing the UI leaves no parser running."""
+        for cid in list(self._running):
+            try:
+                self.stop(cid)
+            except (KeyError, ValueError):
+                pass
+
     def delete(self, cid: str) -> None:
         case = self.get(cid)
         if case.get("status") in ("queued", "parsing"):
             raise ValueError("wait for parsing to finish before deleting this case")
         shutil.rmtree(self.path(cid))
 
-    def progress(self, cid: str) -> Optional[str]:
+    def progress(self, cid: str) -> dict:
+        """Where the running parse is: stage, percent, time taken and left, and the parser's last line."""
+        run = self._running.get(cid) or {}
+        state = {"stage": "open", "percent": 0.0, "until": 0.0, "stages": []}
+        try:
+            with open(self.path(cid, "progress.jsonl"), "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                fh.seek(max(0, fh.tell() - 4096))
+                for line in reversed(fh.read().split(b"\n")):
+                    try:
+                        state = json.loads(line)
+                        break
+                    except ValueError:        # empty, or still being written
+                        continue
+        except OSError:
+            pass
+        share = EXTRACT_SHARE if run.get("zip") else 0.0
+        if run.get("extracted") is not None and run["extracted"] < 1:
+            state.update(stage="extract", percent=share * run["extracted"], until=share)
+        else:
+            for key in ("percent", "until"):
+                state[key] = share + state[key] * (100 - share) / 100
+        if share:
+            state["stages"] = ["extract"] + state["stages"]
+        elapsed = time.monotonic() - run["started"] if run else 0.0
+        state.update(percent=round(state["percent"], 1), until=round(state["until"], 1),
+                     elapsed_seconds=round(elapsed),
+                     eta_seconds=seconds_left(state["percent"], elapsed, run.get("expected")),
+                     line=self.last_line(cid))
+        return state
+
+    def last_line(self, cid: str) -> Optional[str]:
         """Last line the parser wrote, shown while a case is parsing."""
         try:
             with open(self.path(cid, "console.txt"), "rb") as fh:
@@ -319,8 +447,50 @@ class CaseStore:
                 except KeyError:
                     pass
 
+    def _claim(self, cid: str) -> Optional[tuple]:
+        """Move a queued case to parsing. None if it was stopped (or already parsed) while it waited."""
+        others = self.list()
+        with self._lock:
+            before = self.get(cid)
+            if before.get("status") != "queued":
+                return None
+            run = {"started": time.monotonic(), "expected": expected_duration(before, others),
+                   "zip": before["file"].lower().endswith(".zip"), "extracted": None, "stop": threading.Event(),
+                   "proc": None}
+            if run["zip"]:
+                run["extracted"] = 0.0
+            progress_file = self.path(cid, "progress.jsonl")
+            if os.path.exists(progress_file):
+                os.remove(progress_file)
+            self._running[cid] = run
+            before.update(status="parsing", parse_started_utc=_now(), error=None)
+            self._write(before)
+            return before, run
+
     def _parse(self, cid: str) -> None:
-        case = self._update(cid, status="parsing", parse_started_utc=_now(), error=None)
+        claimed = self._claim(cid)
+        if claimed is None:
+            return
+        case, run = claimed
+        try:
+            self._run_parse(case, run)
+        except ParseStopped:
+            # half-written results and unpacked copies are no use; the uploaded evidence stays
+            shutil.rmtree(self.path(cid, "out"), ignore_errors=True)
+            shutil.rmtree(self.path(cid, "evidence", "extracted"), ignore_errors=True)
+            self._update(cid, status="stopped", parse_finished_utc=_now(), error=None)
+        finally:
+            shutil.rmtree(self.path(cid, "tmp"), ignore_errors=True)
+            self._running.pop(cid, None)
+
+    def _run_parse(self, case: dict, run: dict) -> None:
+        cid = case["id"]
+
+        def unpacking(fraction: float) -> None:
+            if run["stop"].is_set():
+                raise ParseStopped()
+            run["extracted"] = fraction
+
         evidence = self.path(cid, "evidence", case["file"])
         out = self.path(cid, "out")
         shutil.rmtree(out, ignore_errors=True)
@@ -329,7 +499,7 @@ class CaseStore:
             extracted = self.path(cid, "evidence", "extracted")
             shutil.rmtree(extracted, ignore_errors=True)
             try:
-                count = extract_zip(evidence, extracted)
+                count = extract_zip(evidence, extracted, unpacking)
             except zipfile.BadZipFile:
                 self._update(cid, status="failed", parse_finished_utc=_now(),
                              error="This is not a valid zip file (it may be damaged or another format renamed "
@@ -343,6 +513,7 @@ class CaseStore:
                              error="The zip is empty: it contains no files. " + SUPPORTED_TEXT)
                 return
             input_path = single_archive(extracted) or extracted
+            run["extracted"] = 1.0
 
         options = case.get("options") or {}
         cmd = _parser_command(input_path, out)
@@ -351,13 +522,25 @@ class CaseStore:
         if options.get("show_secrets"):
             cmd.append("--show-secrets")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env[progress.ENV] = self.path(cid, "progress.jsonl")
+        # The parser's temporary copies of the evidence go in the case folder: a stopped parser cannot
+        # delete them itself, so they are removed from there.
+        tmp = self.path(cid, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp)
         env["PYTHONPATH"] = PACKAGE_PARENT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         with open(self.path(cid, "console.txt"), "wb") as console:
-            code = subprocess.call(cmd, stdout=console, stderr=subprocess.STDOUT, env=env,
-                                   stdin=subprocess.DEVNULL)
+            with self._lock:       # so a stop either prevents the start or finds the process
+                if run["stop"].is_set():
+                    raise ParseStopped()
+                run["proc"] = subprocess.Popen(cmd, stdout=console, stderr=subprocess.STDOUT, env=env,
+                                               stdin=subprocess.DEVNULL, start_new_session=os.name != "nt")
+            code = run["proc"].wait()
+        if code != 0 and run["stop"].is_set():     # a parse that had already finished keeps its results
+            raise ParseStopped()
         summary = self.summary(cid) if code == 0 else None
         if summary is None:
-            self._update(cid, status="failed", error=failure_message(self.progress(cid), code), parse_finished_utc=_now())
+            self._update(cid, status="failed", error=failure_message(self.last_line(cid), code), parse_finished_utc=_now())
             return
         hermes = summary.get("hermes") or []
         by_type = summary["counts"]["by_artifact_type"]
@@ -367,7 +550,8 @@ class CaseStore:
                          error=unsupported_message(case, summary, contents),
                          result={"records": summary.get("records", 0), "kind": summary["input"].get("kind")})
             return
-        self._update(cid, status="ready", parse_finished_utc=_now(), result={
+        self._update(cid, status="ready", parse_finished_utc=_now(),
+                     parse_seconds=round(time.monotonic() - run["started"], 1), result={
             "host": summary["input"].get("host"), "os": summary["input"].get("os"),
             "kind": summary["input"].get("kind"), "records": summary.get("records", 0),
             "sessions": summary["counts"]["by_artifact_type"].get("session", sum(h.get("sessions", 0) for h in hermes)),
@@ -505,6 +689,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._error(400, str(exc))
             return self._json(case, 201)
+        if len(parts) == 4 and parts[:2] == ["api", "cases"] and parts[3] == "stop":
+            try:
+                return self._json(store.stop(parts[2]))
+            except KeyError:
+                return self._error(404, "no such case")
+            except ValueError as exc:
+                return self._error(409, str(exc))
         if len(parts) == 4 and parts[:2] == ["api", "cases"] and parts[3] == "reparse":
             body = self._read_json()
             if body is None:
@@ -569,5 +760,6 @@ def serve(cases_dir: str = DEFAULT_CASES_DIR, port: int = DEFAULT_PORT, open_bro
     except KeyboardInterrupt:
         pass
     finally:
+        server.store.stop_all()
         server.server_close()
     return 0

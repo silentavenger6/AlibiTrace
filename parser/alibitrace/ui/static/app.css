@@ -432,6 +432,68 @@ details.thinking[open] .think-preview { visibility: hidden; }
 .status-card { padding: 28px; text-align: center; }
 .status-card .row { justify-content: center; }
 .status-card .progress-line { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+/* ---------- parse progress: the detective on the evidence trail (progressview.js) ---------- */
+.progress.mini { width: 140px; height: 5px; margin: 6px 0 3px; }
+.pp { --p: 0; max-width: 760px; margin: 18px auto 0; }
+.pp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.pp-pct { font-size: 40px; font-weight: 800; line-height: 1; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.pp-times { text-align: right; font-variant-numeric: tabular-nums; }
+.pp-eta { font-weight: 650; font-size: 15px; }
+.pp-elapsed { font-size: 12.5px; min-height: 19px; }
+.pp-scene { position: relative; height: 112px; margin: 6px 0 12px; border-bottom: 3px solid var(--border-strong); }
+/* the walker's centre runs from the start of the trail to the folder */
+.pp-trail { position: absolute; left: 30px; right: 86px; top: 0; bottom: 0; }
+.pp-walker { position: absolute; left: calc(var(--p) * 1%); bottom: 0; width: 64px; margin-left: -32px; transition: left 1s linear; }
+.pp-sleuth { display: block; width: 64px; height: 76px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.pp-coat { fill: var(--tool); } .pp-lapel { stroke: var(--surface); stroke-width: 1.4; opacity: .6; }
+.pp-face { fill: #f2c29b; } .pp-eye { fill: #2b2118; } .pp-smile { stroke: #2b2118; stroke-width: 1.3; }
+.pp-hat { fill: #6b4a2f; } .pp-brim { stroke: #6b4a2f; stroke-width: 4; } .pp-band { stroke: var(--accent); stroke-width: 2.6; }
+.pp-trousers { stroke: var(--muted); stroke-width: 5; } .pp-shoe { stroke: var(--text); stroke-width: 4; }
+.pp-arm { stroke: var(--tool); stroke-width: 5.5; } .pp-handle { stroke: var(--text); stroke-width: 3.5; }
+.pp-lens { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: var(--text); stroke-width: 2.5; }
+.pp-glint { stroke: #fff; stroke-width: 1.6; opacity: .85; }
+.pp-leg { transform-box: view-box; transform-origin: 31px 52px; animation: pp-step .8s ease-in-out infinite alternate; }
+.pp-leg.back { animation-direction: alternate-reverse; }
+.pp-body { animation: pp-bob .4s ease-in-out infinite alternate; }
+.pp-glass { transform-box: view-box; transform-origin: 34px 36px; animation: pp-peer 2.4s ease-in-out infinite; }
+@keyframes pp-step { from { transform: rotate(-22deg); } to { transform: rotate(22deg); } }
+@keyframes pp-bob { to { transform: translateY(-2px); } }
+@keyframes pp-peer { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-16deg); } }
+.pp-print {
+  position: absolute; bottom: 12px; width: 11px; height: 6px; margin-left: -5px; border-radius: 50%;
+  background: var(--faint); opacity: 0; transform: scale(.4); transition: opacity .4s, transform .4s;
+}
+.pp-print::after { content: ""; position: absolute; left: -5px; top: 1px; width: 4px; height: 4px; border-radius: 50%; background: inherit; }
+.pp-print.odd { bottom: 4px; }
+.pp-print.on { opacity: .55; transform: none; }
+/* the part of the trail not walked yet */
+.pp-trail::before {
+  content: ""; position: absolute; left: calc(var(--p) * 1%); right: 0; bottom: 8px; height: 3px;
+  background: repeating-linear-gradient(90deg, var(--border-strong) 0 6px, transparent 6px 14px); transition: left 1s linear;
+}
+.pp-folder { position: absolute; right: 6px; bottom: 0; width: 56px; height: 40px; border-radius: 0 6px 3px 3px; background: #d9a441; box-shadow: inset 0 8px 0 #eebd5c; }
+.pp-folder::before { content: ""; position: absolute; left: 0; bottom: 100%; width: 24px; height: 7px; border-radius: 5px 5px 0 0; background: #d9a441; }
+.pp-stamp {
+  position: absolute; right: -6px; bottom: 48px; padding: 2px 8px; border: 2.5px solid var(--ok); border-radius: 5px;
+  color: var(--ok); background: var(--surface); font-size: 13px; font-weight: 800; text-transform: uppercase;
+  white-space: nowrap; opacity: 0; transform: rotate(-12deg) scale(2.4);
+}
+.pp.finished .pp-stamp { opacity: 1; transform: rotate(-12deg); transition: transform .35s cubic-bezier(.3, 1.6, .5, 1) .5s, opacity .2s .5s; }
+.pp.finished .pp-leg, .pp.finished .pp-body, .pp.queued .pp-leg, .pp.queued .pp-body, .pp.queued .pp-glass { animation: none; }
+.pp.queued .pp-eye { transform: scaleY(.2); transform-box: fill-box; transform-origin: center; }
+.pp-zzz { position: absolute; left: 44px; top: -14px; color: var(--faint); font-weight: 700; font-size: 12px; white-space: nowrap; display: none; }
+.pp.queued .pp-zzz { display: block; animation: pp-snooze 1.8s ease-in-out infinite alternate; }
+@keyframes pp-snooze { from { opacity: .3; transform: translateY(3px); } to { opacity: 1; transform: translateY(-3px); } }
+.pp-now { font-size: 15px; }
+.pp-quip { margin-top: 4px; min-height: 21px; font-style: italic; }
+.pp-stops { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; list-style: none; margin: 14px 0 0; padding: 0; }
+.pp-stops li { padding: 2px 10px; border-radius: 12px; border: 1px solid var(--border); font-size: 12px; color: var(--faint); }
+.pp-stops li.done { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.pp-stops li.done::before { content: "✓ "; }
+.pp-stops li.now { background: var(--accent-weak); border-color: var(--accent); color: var(--accent-text); font-weight: 650; }
+@media (prefers-reduced-motion: reduce) {
+  .pp *, .pp .pp-trail::before { animation: none !important; transition: none !important; }
+}
 .error-box.notice { background: var(--warn-bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.55; }
 .error-box { background: var(--danger-bg); color: var(--danger); padding: 10px 12px; border-radius: var(--radius-sm); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 
@@ -707,6 +769,17 @@ details.thinking[open] .think-preview { visibility: hidden; }
 /* the conversation of one burst */
 .ov-chathead { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 16px; }
 .ov-sessions { font-size: 12px; color: var(--muted); margin-top: 4px; }
+/* review opened from a metric card: Prev / Next in the conversation header */
+.ov-nav { --nav-c: var(--accent); display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-top: 10px; padding: 6px 8px 6px 12px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--nav-c) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--nav-c) 35%, transparent); font-size: 13px; }
+.ov-nav-what { font-weight: 700; color: var(--nav-c); white-space: nowrap; }
+.ov-nav-desc { min-width: 0; overflow-wrap: anywhere; }
+.ov-nav-sub { color: var(--muted); font-size: 12px; }
+.ov-nav-btns { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.ov-nav kbd { font: 11px var(--mono); border: 1px solid var(--border-strong); border-radius: 3px; padding: 0 4px; color: var(--muted); }
+.ov-msg.ov-cur .ov-bubble { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.ov-msg.agent.ov-cur .ov-bubble { box-shadow: inset 4px 0 var(--c, transparent), 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.ov-cur:not(.ov-msg) { background: var(--accent-weak); border-radius: 6px; }
 .ov-apptabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .ov-apptab { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .ov-apptab i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
