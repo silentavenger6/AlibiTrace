@@ -8,7 +8,7 @@ Targets:
         Name: Prefetch
         Category: Prefetch
         Path: Prefetch.tkape
-        Comment: "C:\Windows\Prefetch\*.pf: the last eight start times and run count of each program"
+        Comment: 'C:\Windows\Prefetch\*.pf: the last eight start times and run count of each program'
     -
         Name: Amcache
         Category: ApplicationCompatibility

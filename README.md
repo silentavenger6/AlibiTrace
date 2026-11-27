@@ -16,7 +16,7 @@ More background: [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (mission and archi
 
 # Part A: Quick start (Windows demo)
 
-Want to see the UI without generating any evidence? Skip to step 5 and use `VeryEvilActivity.zip` from this repo. It holds a real KAPE collection of Hermes and Ollama activity.
+Want to see the UI without generating any evidence? Skip to step 5 and use [sample_data/VeryEvilActivity.zip](sample_data/VeryEvilActivity.zip) from this repo. It holds a real KAPE collection of Hermes and Ollama activity.
 
 ## 1. Set up the repo
 1. Clone the AlibiTrace repo from GitHub.
@@ -40,13 +40,30 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
    - `Windows Solution\kape\Targets\AlibiTrace*.tkape` into `C:\Tools\KAPE\Targets\AlibiTrace\`
 
    ![KAPE Targets folder](docs/images/image-1.png)
-4. As Administrator, from the KAPE folder:
-   ```powershell
-   .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime,AlibiTrace_FileSystem,AlibiTrace_Execution --tflush
-   ```
-   `AlibiTrace_FileSystem` adds `$MFT` and `$J`, so the UI can check the agent's file writes against the file system. `AlibiTrace_Execution` adds Prefetch, Amcache and SRUM, so the UI can show the programs each tool call ran, programs the agent downloaded, and agent activity with no surviving chat.
-   Collect with targets only: the parser runs KAPE's modules (MFTECmd, PECmd, AmcacheParser, SrumECmd) on the raw files itself, without Administrator rights. KAPE is kept in `Windows Solution\kape\tools\kape` in this project (or set `ALIBITRACE_KAPE`); see [KAPE modules](Windows%20Solution/WINDOWS_README.md#kape-modules-run-by-the-parser). The Execution tab says, per source, whether its CSV was generated or why not.
-5. Zip the contents of `E:\Evidence\Collection` from inside the folder, so the drive folders (`C\`) sit at the top of the zip and there is no nested folder.
+4. Choose what to collect. In KAPE, tick these **8 targets** and **no modules**:
+
+   | Target | What it collects |
+   |---|---|
+   | `AlibiTrace_Hermes` | Hermes data |
+   | `AlibiTrace_Ollama_Runtime` | Ollama logs, history, config and model manifests |
+   | `AlibiTrace_Ollama_Desktop` | Ollama desktop app database |
+   | `AlibiTrace_OpenClaw` | OpenClaw sessions |
+   | `AlibiTrace_LMStudio_Conversations` | LM Studio chats |
+   | `AlibiTrace_LMStudio_Runtime` | LM Studio logs and model metadata |
+   | `AlibiTrace_FileSystem` | `$MFT` and `$J`, to check the agent's file writes against the file system |
+   | `AlibiTrace_Execution` | Prefetch, Amcache and SRUM, to check which programs ran |
+
+   - **gkape:** run it as Administrator, tick **Use Target options**, leave **Use Module options** unticked, set the target source to `C:\` and the destination to your evidence folder, then click **Execute!**
+   - **Command line:** as Administrator, from the KAPE folder:
+     ```powershell
+     .\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime,AlibiTrace_FileSystem,AlibiTrace_Execution --tflush
+     ```
+     `--tflush` deletes what is already in the destination folder.
+
+   `AlibiTrace_FileSystem` and `AlibiTrace_Execution` already include KAPE's `$MFT`, `$J`, `Prefetch`, `Amcache` and `SRUM` targets, so you don't need to tick those.
+
+   Modules are not needed because the parser runs MFTECmd, PECmd, AmcacheParser and SrumECmd on the raw files itself when you upload them. This needs a Windows analysis machine and does not need Administrator rights. It looks for the tools in `Windows Solution\kape\tools\kape` in this project (or set `ALIBITRACE_KAPE`); see [KAPE modules](Windows%20Solution/WINDOWS_README.md#kape-modules-run-by-the-parser). The UI's Execution tab says, per source, whether its CSV was generated or why not.
+5. Zip the contents of `E:\Evidence\Collection` from inside the folder, so the drive folders (`C\`) sit at the top of the zip and there is no nested folder. Include everything, including `$MFT` and `$J`.
 
    ![Zipped collection](docs/images/image-3.png)
 
@@ -59,7 +76,7 @@ Want to see the UI without generating any evidence? Skip to step 5 and use `Very
    prompts are not scored.
 
    ![Starting the UI](docs/images/image-2.png)
-2. Upload the zipped evidence (or `VeryEvilActivity.zip`).
+2. Upload the zipped evidence (or `sample_data\VeryEvilActivity.zip`).
 3. Browse what the user did with their local LLM.
 
    ![The UI](docs/images/image-4.png)
@@ -161,7 +178,7 @@ The result is `<kit>/evidence/uac-<host>-linux-<time>.tar.gz`.
 
 ## 9. Windows extension: collect with KAPE
 
-> **Status:** a real KAPE run on Hermes and Ollama is captured in `VeryEvilActivity.zip`. The OpenClaw adapter has only been tested on synthetic data.
+> **Status:** a real KAPE run on Hermes and Ollama is captured in `sample_data/VeryEvilActivity.zip`. The OpenClaw adapter has only been tested on synthetic data.
 
 ### 9a. Build `AlibiTrace.exe` (on a Windows workstation)
 
@@ -188,6 +205,10 @@ Targets:
 - `AlibiTrace_OpenClaw`: OpenClaw agent sessions (SQLite and legacy JSONL).
 - `AlibiTrace_LMStudio_Conversations`: LM Studio chats, presets and home pointer. For LM Studio 0.4+ (the agent app), this includes each project's chat database (`.lmstudio\apps\bionic\projects\<id>\.internal\ng-sessions.sqlite` with its `-wal`), project names and the project workspaces the agent writes to.
 - `AlibiTrace_LMStudio_Runtime`: LM Studio server/app logs (including the agent app's `server-logs`) and model metadata (model weights excluded).
+- `AlibiTrace_FileSystem`: `$MFT` and the `$J` change journal, using KAPE's standard targets.
+- `AlibiTrace_Execution`: Prefetch, Amcache and SRUM, using KAPE's standard targets.
+
+The last two need KAPE's standard targets, installed with `kape.exe --sync`.
 
 No KAPE modules are needed on the collection host. KAPE only collects; parsing happens on the workstation (§10), which runs KAPE's MFTECmd, PECmd, AmcacheParser and SrumECmd modules on the raw files itself from `Windows Solution\kape\tools\kape` (see [KAPE modules](Windows%20Solution/WINDOWS_README.md#kape-modules-run-by-the-parser)).
 
@@ -196,7 +217,7 @@ No KAPE modules are needed on the collection host. KAPE only collects; parsing h
 From the KAPE kit, as Administrator:
 
 ```powershell
-.\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime
+.\kape.exe --tsource C: --tdest E:\Evidence\Collection --target AlibiTrace_Hermes,AlibiTrace_Ollama_Runtime,AlibiTrace_Ollama_Desktop,AlibiTrace_OpenClaw,AlibiTrace_LMStudio_Conversations,AlibiTrace_LMStudio_Runtime,AlibiTrace_FileSystem,AlibiTrace_Execution
 ```
 
 Keep the collection's recreated drive layout, for example `Collection\C\Users\Alice\AppData\Local\hermes\state.db`. The parser takes drive letters and original paths from that layout.

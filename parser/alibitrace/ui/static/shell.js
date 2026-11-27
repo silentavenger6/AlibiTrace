@@ -176,8 +176,7 @@ function uploadPanel() {
 // ---------------------------------------------------------------- case shell
 async function loadCase(id) {
   if (state.cur?.id !== id) {
-    state.act = { q: "", agent: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 };
-    state.tl = { q: "", sid: "", prov: "", types: null, routine: false, limit: 400 };
+    state.ov = null;
     state.conv.q = "";
   }
   const data = await getJSON(`/api/cases/${encodeURIComponent(id)}`);
@@ -188,7 +187,6 @@ async function loadCase(id) {
     const text = await (await api(`/api/cases/${encodeURIComponent(id)}/records`)).text();
     cur.records = text.split("\n").filter(Boolean).map(l => JSON.parse(l));
     cur.idx = buildIndex(cur.records);
-    state.tl.types = null;
   }
   if (data.case.status !== "ready") { cur.records = null; cur.idx = null; }
   state.cur = cur;
@@ -234,11 +232,11 @@ async function renderCase(app, r) {
   const tabs = [
     ["overview", "Overview", null],
     ["conversations", "Conversations", idx.sessionList.length],
-    ["actions", "Actions", idx.actions.length],
-    ["timeline", "Timeline", cur.records.length],
   ];
-  if (sm.execution) tabs.splice(3, 0, ["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
-  else if (sm.linux_logs && !sm.linux_logs.error) tabs.splice(3, 0, ["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
+  if (sm.execution) tabs.push(["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
+  else if (sm.linux_logs && !sm.linux_logs.error) tabs.push(["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
+  // an old link to a tab that no longer exists (Actions, Timeline) opens the overview
+  if (r.tab !== "record" && !tabs.some(([t]) => t === r.tab)) r = { ...r, tab: "overview" };
   const tabBar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([t, label, n]) =>
     h("a", { class: "tab", role: "tab", href: caseHash(r.id, t), "aria-selected": String(r.tab === t) }, label, n != null ? h("span", { class: "count" }, fmtN(n)) : null)));
   // #/case/<id>/record/<record id>: a link to one record, opened where it happened
@@ -250,7 +248,7 @@ async function renderCase(app, r) {
       state.pendingScroll = linked.record_id;
       r = { ...r, tab: "conversations", sub: linked.session_id };
     } else {
-      r = { ...r, tab: "timeline" };
+      r = { ...r, tab: "overview" };   // not part of a listed session: show its details over the overview
       if (!linked) toast("That record is not in this case");
     }
     tabBar.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.getAttribute("href") === caseHash(cur.id, r.tab))));
@@ -261,8 +259,6 @@ async function renderCase(app, r) {
   app.replaceChildren(page);
   if (linked) requestAnimationFrame(() => openDrawer(linked));
   if (r.tab === "conversations") { page.classList.add("wide"); renderConversations(body, r.sub); }
-  else if (r.tab === "actions") renderActions(body);
-  else if (r.tab === "timeline") renderTimeline(body);
   else if (r.tab === "execution") renderExecution(body);
   else renderOverview(body);
 }

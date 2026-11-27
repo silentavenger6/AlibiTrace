@@ -137,6 +137,14 @@ function sessionCard(s) {
   return card;
 }
 
+// Open the Conversations tab at one record (from the overview, the record drawer or a session card).
+function showInConversation(r) {
+  state.pendingScroll = r.record_id;
+  closeDrawer();
+  const h2 = caseHash(state.cur.id, "conversations", r.session_id);
+  if (location.hash === h2) render(); else location.hash = h2;
+}
+
 // A button that opens another session of this case (parent or sub-session).
 function sessionLink(sid) {
   const t = state.cur.idx.sessions.get(sid);

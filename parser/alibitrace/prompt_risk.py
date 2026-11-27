@@ -315,7 +315,7 @@ def scan_prompts(records) -> dict | None:
         key = _norm(text)
         groups.setdefault(key, (text, []))[1].append(r)
         notes[key] = notes.get(key, 0) + removed
-    flagged, by_cat = [], {}
+    flagged, by_cat, scores = [], {}, {}
     for key, (text, rs) in groups.items():
         readings = {}
         for r in rs:
@@ -327,6 +327,9 @@ def scan_prompts(records) -> dict | None:
             if best is None or p["score"] > best[0]["score"]:
                 best = (p, ctx, copies)
         p, ctx, copies = best
+        # every prompt record keeps its score, flagged or not, so the UI can grade each prompt and each burst
+        for r in rs:
+            scores[r.record_id] = {"score": p["score"], "category": p["category"]}
         if not p["flagged"]:
             continue
         p = model.predict(text, context=ctx)                       # again, with the explanation
@@ -356,4 +359,6 @@ def scan_prompts(records) -> dict | None:
         "by_category": [{"id": k, "label": LABELS.get(k, k), "count": v}
                         for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])],
         "flagged": flagged[:EXAMPLES],
+        # record_id -> {score, category} for every scored prompt record (all copies), flagged or not
+        "scores": scores,
     }

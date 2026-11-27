@@ -268,7 +268,7 @@ function renderExecution(body) {
           h("td", null, srumText(r)),
           h("td", null, (r.extra.calls || []).length ? r.extra.calls.map(c => callRefLink(c)) : h("span", { class: "faint" }, "–")),
           h("td", null, recordLink(r.record_id, "details"))))))),
-        srum.length > shown.length ? h("p", { class: "help card-pad" }, `${fmtN(srum.length - shown.length)} more rows in records.jsonl (filter the Timeline by Install & config).`) : null)));
+        srum.length > shown.length ? h("p", { class: "help card-pad" }, `${fmtN(srum.length - shown.length)} more rows in records.jsonl and records.csv (artifact type "execution").`) : null)));
   }
 }
 

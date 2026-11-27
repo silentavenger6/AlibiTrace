@@ -92,8 +92,7 @@ const state = {
   utc: false,
   poll: null,
   conv: { logs: false, thinking: false, outputs: false, q: "" },
-  act: { q: "", agent: "", tool: "", attr: "", sid: "", prov: "", ext: false, limit: 300 },
-  tl: { q: "", sid: "", prov: "", types: null, routine: false, limit: 400 },
+  ov: null,             // overview: {id, hidden apps, selected burst, metric click positions}
   pendingScroll: null,
   drawerStack: [],
 };
