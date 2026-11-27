@@ -258,7 +258,9 @@ async function renderCase(app, r) {
     ["overview", "Overview", null],
     ["conversations", "Conversations", idx.sessionList.length],
   ];
-  // an old link to a tab that no longer exists (Actions, Timeline, Execution) opens the overview
+  if (sm.execution) tabs.push(["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
+  else if (sm.linux_logs && !sm.linux_logs.error) tabs.push(["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
+  // an old link to a tab that no longer exists (Actions, Timeline) opens the overview
   if (r.tab !== "record" && !tabs.some(([t]) => t === r.tab)) r = { ...r, tab: "overview" };
   const tabBar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([t, label, n]) =>
     h("a", { class: "tab", role: "tab", href: caseHash(r.id, t), "aria-selected": String(r.tab === t) }, label, n != null ? h("span", { class: "count" }, fmtN(n)) : null)));
@@ -291,7 +293,8 @@ async function renderCase(app, r) {
     // switching sessions: start the new one at its top, without moving the session list on screen
     const conv = $(".conv", body);
     if (oldList && conv) return Math.max(0, Math.min(y, conv.getBoundingClientRect().top + window.scrollY - 68));
-  } else renderOverview(body);
+  } else if (r.tab === "execution") renderExecution(body);
+  else renderOverview(body);
 }
 
 /* Poll a case being parsed, updating the progress panel in place so its animation is not restarted. */

@@ -280,7 +280,8 @@ function execOverviewNote() {
   const missing = EXEC_SOURCES.filter(([k]) => ex.sources?.[k]?.status !== "found").map(([, label]) => label);
   const ran = (ex.downloads || []).filter(d => d.ran === "yes").length;
   const noChat = (ex.agent_runs_no_chat || 0) + (ex.agent_srum_rows_no_chat || 0);
-  return h("div", { class: "card card-pad section" }, h("div", { class: "section-title" }, h("h2", null, "Programs run on the host")),
+  const go = h("a", { href: caseHash(state.cur.id, "execution") }, "Open Execution");
+  return h("div", { class: "card card-pad section" }, h("div", { class: "section-title" }, h("h2", null, "Programs run on the host"), go),
     h("div", { class: "dc-rows" },
       missing.length ? h("div", { class: "dc-row" }, execStatusPill("missing"), `Not in this collection: ${missing.join(", ")}. Execution checks that need ${missing.length === 1 ? "it" : "them"} were skipped.`) : null,
       ran ? h("div", { class: "dc-row" }, h("span", { class: "verdict danger" }, "!"), `${fmtN(ran)} program${ran === 1 ? "" : "s"} the agent wrote to disk ran.`) : null,
