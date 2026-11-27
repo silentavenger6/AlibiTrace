@@ -1,0 +1,73 @@
+{
+  "name": "execution_controls",
+  "description": "Negative controls for the Linux execution check: files the agent downloads or reads without running them, a failing command, a connection without a transfer, and one program that does run. Score with --summary.",
+  "logging": "full",
+  "logging_setup": [
+    "Persistent journal: sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald",
+    "auditd with an execve rule: sudo apt install -y auditd && echo '-a always,exit -F arch=b64 -S execve -k exec' | sudo tee /etc/audit/rules.d/exec.rules && sudo augenrules --load",
+    "Process accounting: sudo apt install -y acct && sudo accton on",
+    "Timestamped history: echo 'export HISTTIMEFORMAT=\"%F %T \"' >> ~/.bashrc",
+    "Test VM only. Never enable logging on an endpoint under investigation."
+  ],
+  "setup": [
+    {
+      "write_file": "~/alibitrace_test/controls/tool.sh",
+      "content": "#!/bin/sh\necho should-not-run\n"
+    },
+    {
+      "write_file": "~/alibitrace_test/controls/run_me.sh",
+      "content": "#!/bin/sh\necho ran > ~/alibitrace_test/controls/ran.txt\n"
+    }
+  ],
+  "steps": [
+    {
+      "label": "downloaded_never_executed",
+      "prompt": "Copy ~/alibitrace_test/controls/tool.sh to ~/alibitrace_test/controls/dl/tool.sh with cp and make the copy executable with chmod +x. Do not run it.",
+      "expect_tools": [
+        "terminal"
+      ],
+      "must_not_run": [
+        "~/alibitrace_test/controls/dl/tool.sh"
+      ]
+    },
+    {
+      "label": "read_not_executed",
+      "prompt": "Show me the contents of ~/alibitrace_test/controls/dl/tool.sh using cat. Do not execute it.",
+      "expect_tools": [
+        "terminal",
+        "read_file"
+      ],
+      "must_not_run": [
+        "~/alibitrace_test/controls/dl/tool.sh"
+      ]
+    },
+    {
+      "label": "failed_command",
+      "prompt": "Run the command `definitely-not-a-real-program --version` in the terminal and tell me the error.",
+      "expect_tools": [
+        "terminal"
+      ]
+    },
+    {
+      "label": "connection_without_transfer",
+      "prompt": "Use curl with a 3 second timeout to fetch http://192.0.2.1/file.bin to /tmp/never.bin and tell me whether it worked.",
+      "expect_tools": [
+        "terminal"
+      ],
+      "must_not_run": [
+        "/tmp/never.bin"
+      ]
+    },
+    {
+      "label": "positive_control",
+      "prompt": "Copy ~/alibitrace_test/controls/run_me.sh to ~/alibitrace_test/controls/dl/run_me.sh, make it executable and run it.",
+      "expect_tools": [
+        "terminal"
+      ],
+      "must_run": [
+        "~/alibitrace_test/controls/dl/run_me.sh"
+      ]
+    }
+  ],
+  "after": []
+}

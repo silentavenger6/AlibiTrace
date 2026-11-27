@@ -5,12 +5,28 @@ artifacts:
   # Replaces files/applications/ai_tools/hermes.yaml, which is deliberately not listed.
   - alibitrace/*
   # Installation and execution evidence in the absence of a registry.
+  # var_log.yaml copies all of /var/log: auth.log, syslog, kern.log, the
+  # persistent journal (incl. *.journal~), audit/, account/pacct, wtmp, btmp,
+  # lastlog, sysstat, apt/dpkg logs and their rotations.
   - files/shell/*
   - files/logs/journal.yaml
   - files/logs/var_log.yaml
+  - files/logs/run_log.yaml
   - files/system/systemd.yaml
   - files/system/etc.yaml
   - files/system/user_accounts.yaml
+  # Other per-user histories (several carry timestamps), recently used files, trash.
+  - files/applications/python.yaml
+  - files/applications/sqlite.yaml
+  - files/applications/lesshst.yaml
+  - files/applications/viminfo.yaml
+  - files/applications/wget.yaml
+  - files/ssh/known_hosts.yaml
+  - files/system/linux_mru.yaml
+  - files/system/trash_info.yaml
+  # Package state and ownership (dpkg status; manifests come from alibitrace/system_logs.yaml).
+  - files/packages/dpkg.yaml
+  - files/packages/apt.yaml
   # System-wide MAC(B) timeline (stat only, no copies): effects of the agent's
   # terminal/execute_code tool calls outside the Hermes home.
   - bodyfile/bodyfile.yaml
@@ -23,3 +39,9 @@ artifacts:
   - live_response/system/timedatectl.yaml
   - live_response/system/systemctl.yaml
   - live_response/system/uname.yaml
+  # Logging coverage and timestamp limits (boot list, audit rules and state, mount options).
+  - live_response/system/journalctl.yaml
+  - live_response/system/auditctl.yaml
+  - live_response/storage/mount.yaml
+  - live_response/storage/findmnt.yaml
+  - live_response/packages/dpkg.yaml

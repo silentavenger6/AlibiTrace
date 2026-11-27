@@ -56,7 +56,7 @@ function openDrawer(r, push = false, back = false) {
     const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id);
     if (ops?.length) parts.push(sec("Files", diskChecks(ops, recordLink)));
     const xc = execChecks(r);
-    if (xc) parts.push(sec("Programs run (Prefetch, Amcache, SRUM)", xc));
+    if (xc) parts.push(sec(execIsLinux() ? "Programs run (system logs)" : "Programs run (Prefetch, Amcache, SRUM)", xc));
   } else if (r.artifact_type === "file_operation") {
     const e = r.extra || {};
     const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id))
@@ -89,7 +89,7 @@ function openDrawer(r, push = false, back = false) {
         e.group_count > (e.group_sample || []).length ? h("li", { class: "faint" }, `\u2026 and ${fmtN(e.group_count - e.group_sample.length)} more`) : null) : null],
       ["Note", r.notes || null],
     ])));
-  } else if (r.artifact_type === "execution" && r.app === "windows" && r.extra?.source) {
+  } else if ((r.artifact_type === "execution" || r.artifact_type === "deletion_indicator") && (r.app === "windows" || r.app === "linux") && r.extra?.source) {
     parts.push(sec("Execution evidence", ...execDetail(r)));
   } else if (r.artifact_type === "tool_result") {
     const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id)) : null;

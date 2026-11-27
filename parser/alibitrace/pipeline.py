@@ -161,6 +161,38 @@ def _execution_check(ctx, source, out_dir: str, fs_evidence: list, records: list
     return summary
 
 
+def _linux_logs_check(ctx, records: list, swap: list, unallocated: list, carve: bool) -> dict:
+    """Linux: system logs, coverage, executable identity and resources against the tool calls."""
+    from . import linuxlogs
+    images = []
+    if carve:
+        from .carve.carver import discover_images
+        images = [(p, d, "carved_swap") for p, d in discover_images(ctx)]
+        images += [(p, os.path.basename(p), "carved_swap") for p in swap]
+        images += [(p, os.path.basename(p), "carved_unallocated") for p in unallocated]
+    try:
+        summary = linuxlogs.check(ctx, records, images)
+    except Exception as exc:  # noqa: BLE001 - a reader bug must not lose the rest of the case
+        log.exception("Linux system-log check failed")
+        ctx.warn(f"Linux system-log check failed: {exc}")
+        return {"platform": "linux", "error": str(exc), "sources": {}}
+    for key, s in summary["sources"].items():
+        if key in ("audit", "pacct", "journal", "auth") and s["status"] not in ("found", "empty"):
+            ctx.warn(f"Linux logs: {s['label']} {s['status'].replace('_', ' ')}: {s.get('note') or ''}")
+    return summary
+
+
+def _finish_linux_summary(summary: dict) -> None:
+    """Record ids exist only after assign_ids: copy them into the summary's references."""
+    new = summary.pop("_records", [])
+    by_loc = {r.extra.get("locator"): r.record_id for r in new}
+    for item in summary.get("agent_activity_no_chat", []):
+        if not item.get("record_id"):
+            item["record_id"] = by_loc.get(item.get("locator"))
+    summary["record_ids"] = {"execution": sum(1 for r in new if r.artifact_type == "execution"),
+                             "deletion_indicator": sum(1 for r in new if r.artifact_type == "deletion_indicator")}
+
+
 def _run_kape_modules(ctx, source, ws: str, out_dir: str, fs_evidence: list, kape: Optional[str],
                       use_kape: bool) -> Optional[str]:
     """Windows: run KAPE's modules for raw artifacts that have no CSV yet. Returns the folder the
@@ -187,7 +219,8 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         ollama_homes: Optional[list] = None, ollama_desktop_dirs: Optional[list] = None,
         ollama_model_roots: Optional[list] = None, extract_attachments: bool = False,
         openclaw_homes: Optional[list] = None, lmstudio_homes: Optional[list] = None,
-        fs_evidence: Optional[list] = None, kape: Optional[str] = None, use_kape: bool = True) -> dict:
+        fs_evidence: Optional[list] = None, kape: Optional[str] = None, use_kape: bool = True,
+        system_logs: bool = True) -> dict:
     require_separate_paths(input_path, out_dir, workspace)
     selected = adapters(app)
     started = datetime.now(timezone.utc)
@@ -273,6 +306,11 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
                 # After the file check, so programs the agent wrote are known by their resolved path.
                 ctx.summary["execution"] = _execution_check(ctx, source, out_dir, fs_evidence or [], records)
                 assign_ids(records)
+            elif system_logs:
+                # Linux: after the file check too (downloads by resolved path, file verdicts).
+                ctx.summary["linux_logs"] = _linux_logs_check(ctx, records, swap or [], unallocated or [], carve)
+                assign_ids(records)
+                _finish_linux_summary(ctx.summary["linux_logs"])
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
         from .gaps import find_gaps

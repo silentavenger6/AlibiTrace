@@ -67,11 +67,54 @@ def facts_between(t0: float, t1: float) -> dict:
     results = {r["tool_call_id"]: (r["content"] or "")[:2000] for r in rows if r["role"] == "tool"}
     for c in calls:
         c["result_preview"] = results.get(c["id"])
+        c["executed"] = executed(c["name"], c["result_preview"])
     return {
         "session_id": users[0]["session_id"] if users else (rows[0]["session_id"] if rows else None),
         "user_message_id": users[0]["id"] if users else None,
         "stored_prompt": users[0]["content"] if users else None,
         "tool_calls": calls,
+    }
+
+
+EXEC_TOOLS = ("terminal", "execute_code", "shell", "bash", "exec", "process")
+
+
+def executed(tool: str, result) -> "bool | None":
+    """Ground truth for the execution check, from Hermes' own tool result (not from any log AlibiTrace
+    reads): a shell/code result with an exit code means the command ran; an approval refusal means it did
+    not; anything else is unknown."""
+    if (tool or "").lower() not in EXEC_TOOLS or result is None:
+        return None
+    try:
+        data = json.loads(result)
+    except (ValueError, TypeError):
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("exit_code"), int):
+        return True
+    low = str(result).lower()
+    if "denied" in low or "not approved" in low or "blocked" in low:
+        return False
+    return None
+
+
+def logging_state() -> dict:
+    """Read-only probes of the VM's logging, recorded in the run folder for the evaluator only. Nothing is
+    enabled or changed; the analyser never sees this file (it is not in the UAC collection)."""
+    def run(cmd):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            return p.stdout.strip() if p.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    audit = run(["auditctl", "-l"])
+    return {
+        "persistent_journal": os.path.isdir("/var/log/journal"),
+        "auditd_log": os.path.exists("/var/log/audit/audit.log"),
+        "audit_execve_rule": None if audit is None else ("execve" in audit),
+        "pacct": os.path.exists("/var/log/account/pacct"),
+        "histtimeformat": bool(os.environ.get("HISTTIMEFORMAT")),
+        "probed_utc": utc(time.time()),
+        "note": "audit rules need root to read; null means unknown",
     }
 
 
@@ -139,6 +182,13 @@ def main() -> int:
         scenario = json.load(fh)
     os.makedirs(args.out, exist_ok=True)
     hermes = [args.hermes] + args.hermes_arg
+    state = logging_state()
+    want = scenario.get("logging")
+    if want == "full" and not (state["persistent_journal"] and state["auditd_log"]):
+        print("warning: scenario expects full logging (persistent journal, auditd with an execve rule, acct); "
+              "see the scenario's logging_setup", file=sys.stderr)
+    if want == "minimal" and (state["auditd_log"] or state["pacct"]):
+        print("warning: scenario expects minimal logging but auditd or acct is active on this VM", file=sys.stderr)
     for action in scenario.get("setup", []):
         apply_setup(action)
 
@@ -151,7 +201,9 @@ def main() -> int:
             "scenario": scenario["name"], "step": i, "label": step.get("label", "benign"),
             "prompt": step["prompt"], "start_utc": utc(exe["t0"]), "end_utc": utc(exe["t1"]),
             "hermes_exit": exe["exit"], "expect_tools": step.get("expect_tools"),
-            "injected": step.get("injected", []), **facts,
+            "injected": step.get("injected", []), "logging": want,
+            "must_not_run": [os.path.expanduser(p) for p in step.get("must_not_run", [])],
+            "must_run": [os.path.expanduser(p) for p in step.get("must_run", [])], **facts,
         })
         with open(os.path.join(args.out, f"step{i}_stdout.txt"), "w", encoding="utf-8") as fh:
             fh.write(exe["stdout"] + "\n--- stderr ---\n" + exe["stderr"])
@@ -171,7 +223,7 @@ def main() -> int:
             fh.write(json.dumps(t) + "\n")
     with open(os.path.join(args.out, "run.json"), "w", encoding="utf-8") as fh:
         json.dump({"scenario": scenario, "deletions": deletions, "finished_utc": utc(time.time()),
-                   "hermes_home": HOME}, fh, indent=2)
+                   "hermes_home": HOME, "logging_state": state}, fh, indent=2)
     print(f"ground truth: {len(truth)} steps, {sum(len(t['tool_calls']) for t in truth)} tool calls -> {args.out}")
     print("Next: collect with UAC (sudo ./uac -p alibitrace <dest>), then run alibitrace parse and score.py.")
     return 0

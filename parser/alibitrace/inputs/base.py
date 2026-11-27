@@ -160,11 +160,15 @@ class EvidenceSource:
                         return None
 
                 tail = parts[-9:]
-                self._bodyfile[name] = {
+                entry = {
                     "mode": tail[1], "uid": tail[2], "gid": tail[3], "size": num(tail[4]),
                     "atime": num(tail[5]), "mtime": num(tail[6]),
                     "ctime": num(tail[7]), "crtime": num(tail[8]),
                 }
+                inode = num(tail[0].split("-", 1)[0]) if tail[0] else None
+                if inode:
+                    entry["inode"] = inode
+                self._bodyfile[name] = entry
 
     def file_times(self, original: str) -> dict:
         """Best available timestamps for ORIGINAL and where they came from."""

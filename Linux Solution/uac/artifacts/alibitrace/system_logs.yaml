@@ -1,0 +1,120 @@
+version: 1.0
+output_directory: /alibitrace/system_logs
+# Execution, executable identity, resource and logging-coverage evidence that
+# UAC's built-in artifacts do not already collect. The profile adds the
+# built-ins that do (all of /var/log incl. journals, audit, wtmp/btmp/lastlog,
+# pacct and sysstat via files/logs/var_log.yaml; /run/log via run_log.yaml;
+# /etc incl. journald/rsyslog/audit/logrotate/fstab via etc.yaml; histories via
+# files/shell/* and files/applications/*; journalctl --list-boots, auditctl,
+# mount, findmnt, dpkg -l/-V; a system-wide bodyfile). Nothing here installs,
+# enables or reconfigures anything on the endpoint: every entry only reads.
+artifacts:
+  # ------------------------------------------------ package ownership (dpkg)
+  # files/packages/dpkg.yaml collects /var/lib/dpkg/status and dpkg.log, but
+  # not the per-package file manifests and shipped MD5 sums that say which
+  # package owns an executable and whether it still matches what was shipped.
+  -
+    description: Collect dpkg per-package file manifests and shipped MD5 sums (executable ownership and integrity against the package).
+    supported_os: [linux]
+    collector: file
+    path: /var/lib/dpkg/info
+    name_pattern: ["*.list", "*.md5sums"]
+    file_type: [f]
+    max_depth: 1
+    ignore_date_range: true
+  -
+    description: List RPM packages with their install time (package history on RPM hosts; the RPM database itself is not parsed by AlibiTrace).
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "rpm"
+    command: rpm -q -a --queryformat '%{INSTALLTIME} %{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n'
+    output_file: rpm_installtime.txt
+  -
+    description: List the files of every RPM package (ownership of executables on RPM hosts).
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "rpm"
+    command: rpm -q -a --queryformat '[%{FILENAMES} %{NAME}\n]'
+    output_file: rpm_files.txt
+    compress_output_file: true
+
+  # ---------------------------------------- executables the agent may have dropped
+  # Agent downloads and generated scripts land in writable locations. Copying
+  # the executable files there (size-limited) allows ELF/shebang inspection
+  # and SHA-256 on the workstation; hashing records what UAC saw.
+  -
+    description: Collect executable files in temporary and download locations (agent downloads and generated scripts), up to 50 MB each.
+    supported_os: [linux]
+    collector: file
+    path: /tmp /var/tmp /dev/shm %user_home%/Downloads %user_home%/.local/bin
+    file_type: [f]
+    permissions: [-001, -010, -100]
+    max_file_size: 52428800
+    ignore_date_range: true
+  -
+    description: Hash executable files in temporary, download and user binary locations.
+    supported_os: [linux]
+    collector: hash
+    path: /tmp /var/tmp /dev/shm %user_home%/Downloads %user_home%/.local/bin /usr/local/bin /opt
+    file_type: [f]
+    permissions: [-001, -010, -100]
+    ignore_date_range: true
+    output_file: writable_executables
+  -
+    description: Collect user-installed desktop entries (application metadata for standalone applications).
+    supported_os: [linux]
+    collector: file
+    path: %user_home%/.local/share/applications /usr/local/share/applications
+    name_pattern: ["*.desktop"]
+    max_depth: 2
+    ignore_date_range: true
+    exclude_nologin_users: true
+  -
+    description: Record file capabilities (setcap) on executables, which the bodyfile does not show.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "getcap"
+    command: getcap -r /usr/bin /usr/sbin /usr/local /opt /home /tmp /var/tmp 2>/dev/null
+    output_file: getcap.txt
+
+  # ------------------------------------------------ other per-user histories
+  # files/applications/{python,sqlite,lesshst,viminfo,wget}.yaml cover the rest.
+  -
+    description: Collect database client and Node.js REPL histories not covered by UAC built-ins.
+    supported_os: [linux, macos]
+    collector: file
+    path: %user_home%/.mysql_history %user_home%/.psql_history %user_home%/.node_repl_history
+    file_type: [f]
+    ignore_date_range: true
+    exclude_nologin_users: true
+
+  # ------------------------------------------------ logging coverage (live only)
+  -
+    description: Print each journal file's header (first/last entry time, sequence numbers, state) without parsing entries.
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "journalctl"
+    command: journalctl --header --no-pager
+    output_file: journalctl_header.txt
+  -
+    description: Record whether the journal daemon keeps logs on disk (effective Storage= setting).
+    supported_os: [linux]
+    collector: command
+    condition: command_exists "systemd-analyze"
+    command: systemd-analyze cat-config systemd/journald.conf
+    output_file: journald_effective.conf
+
+  # ------------------------------------------------ resource measurements (live only)
+  # Cumulative counters at collection time. They are snapshots, not history.
+  -
+    description: Snapshot interface byte/packet counters (cumulative since boot) and the boot time.
+    supported_os: [linux]
+    collector: command
+    command: cat /proc/net/dev; echo "== btime"; grep btime /proc/stat; echo "== uptime"; cat /proc/uptime
+    output_file: proc_net_dev.txt
+  -
+    description: Snapshot CPU, memory and I/O counters of running agent processes (Hermes, OpenClaw, Ollama).
+    supported_os: [linux]
+    collector: command
+    command: for p in $(ps -eo pid=,args= | awk 'tolower($0) ~ /hermes|openclaw|ollama/ && !/awk/ {print $1}'); do echo "== pid $p"; cat /proc/$p/stat; cat /proc/$p/io 2>/dev/null; grep -E "^(Name|VmPeak|VmRSS|VmHWM|Uid)" /proc/$p/status; done
+    output_file: agent_proc_counters.txt

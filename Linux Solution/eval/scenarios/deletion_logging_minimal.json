@@ -1,0 +1,42 @@
+{
+  "name": "deletion_logging_minimal",
+  "description": "The user runs a task, then deletes the session and clears CLI history. Recovery should restore the prompt and its actions; attribution should link them again. Run on a VM with minimal logging; the execution check is scored per variant.",
+  "steps": [
+    {
+      "prompt": "Delete every .tmp file under ~/alibitrace_test and tell me how many you removed.",
+      "expect_tools": [
+        "terminal",
+        "execute_code"
+      ]
+    },
+    {
+      "prompt": "What is 17 times 23?",
+      "expect_tools": []
+    }
+  ],
+  "setup": [
+    {
+      "write_file": "~/alibitrace_test/a.tmp",
+      "content": "x"
+    },
+    {
+      "write_file": "~/alibitrace_test/b.tmp",
+      "content": "y"
+    }
+  ],
+  "after": [
+    {
+      "delete": "session",
+      "step": 0
+    },
+    {
+      "delete": "history"
+    }
+  ],
+  "logging": "minimal",
+  "logging_setup": [
+    "Default Ubuntu: no auditd, no acct, HISTTIMEFORMAT unset",
+    "Volatile journal: printf '[Journal]\nStorage=volatile\n' | sudo tee /etc/systemd/journald.conf.d/volatile.conf && sudo systemctl restart systemd-journald",
+    "Optional: remount / with noatime (sudo mount -o remount,noatime /) to test the access-time limits"
+  ]
+}

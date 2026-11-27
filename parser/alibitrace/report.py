@@ -234,6 +234,24 @@ def render(summary: dict) -> str:
                 "`correlations.jsonl` contains contextual candidates only, with ambiguity retained. "
                 "Neither report establishes a confirmed initiating instruction.", ""]
 
+    ll = summary.get("linux_logs")
+    if ll and not ll.get("error"):
+        out += ["## Execution check (Linux system logs)", "",
+                "Shell and code tool calls set against the host's own logs. `extra.execution.status` on each call is "
+                "`matched` (tied by process lineage or command line), `none` (nothing recorded although a source that "
+                "records every execution covered the call) or `not_checked` (with the reason). Weak matches by time or "
+                "program name only are listed, never counted.", "",
+                f"- Calls: {ll.get('calls_matched', 0)} matched, {ll.get('calls_none', 0)} none, "
+                f"{ll.get('calls_not_checked', 0)} not checked",
+                f"- Programs the agent wrote: {len(ll.get('downloads') or [])}; agent activity without chat: "
+                f"{len(ll.get('agent_activity_no_chat') or [])} burst(s); integrity indicators (not confirmed "
+                f"tampering): {len(ll.get('tampering') or [])}", "",
+                "| Source | Status | Records executions? |", "|---|---|---|"]
+        for s in (ll.get("sources") or {}).values():
+            out.append(f"| {_cell(s.get('label'))} | {s.get('status')}{' (' + s['parsing'] + ')' if s.get('parsing') not in (None, 'complete') else ''} "
+                       f"| {_cell(s.get('records_execution'))} |")
+        out += ["", "Limits: " + "; ".join(ll.get("limitations") or []) + ".", ""]
+
     out += ["## Files", "",
             "| File | What it is |", "|---|---|",
             "| `records.jsonl` | Every record, one JSON object per line: the full, canonical output. "

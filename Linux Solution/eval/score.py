@@ -11,6 +11,14 @@ Measures, overall and separately for data the user deleted:
   injection detection  calls labelled injected that are reported autonomous after external content
   unattributed rate    found calls reported unattributed
 Provenance of everything found is tallied, so recovered data can be weighed separately.
+
+Execution check (Linux system logs, extra.execution on each found shell/code call), against the driver's
+``executed`` truth (taken from Hermes' own tool result, never from the logs AlibiTrace reads):
+  precision / recall   over decided calls: matched = said it ran, none = said nothing ran
+  indeterminate rate   calls reported not_checked (the honest answer when no source records every execution)
+  strength             how matched calls were tied (strong / moderate)
+With --summary, programs written by the agent are scored against the scenario's must_run / must_not_run paths
+(negative controls: downloaded never executed, read but not run). Scores are reported per logging variant.
 """
 
 from __future__ import annotations
@@ -44,10 +52,58 @@ def prompt_matches(record_text: str, prompt: str, truncated: bool) -> bool:
     return r == p
 
 
+def score_execution(c: Counter, truth_call: dict, record: dict) -> None:
+    info = (record.get("extra") or {}).get("execution")
+    ran = truth_call.get("executed")
+    if info is None or ran is None:
+        c["unscored"] += 1
+        return
+    st = info.get("status")
+    key = {"matched": "said_ran", "none": "said_not_ran"}.get(st, "indeterminate")
+    c[f"{'ran' if ran else 'not_ran'}_{key}"] += 1
+    if st == "matched":
+        c[f"strength_{info.get('strength')}"] += 1
+
+
+def execution_report(c: Counter) -> dict:
+    tp, fp = c["ran_said_ran"], c["not_ran_said_ran"]
+    fn, tn = c["ran_said_not_ran"], c["not_ran_said_not_ran"]
+    ind = c["ran_indeterminate"] + c["not_ran_indeterminate"]
+    total = tp + fp + fn + tn + ind
+    return {"calls": total, "precision": round(tp / (tp + fp), 3) if tp + fp else None,
+            "recall": round(tp / (tp + fn), 3) if tp + fn else None,
+            "false_positives": fp, "false_negatives": fn, "indeterminate": ind,
+            "indeterminate_rate": round(ind / total, 3) if total else None,
+            "strength": {k[9:]: v for k, v in c.items() if k.startswith("strength_")}, "unscored": c["unscored"]}
+
+
+def score_downloads(truth: list, summary_path: str) -> dict:
+    with open(summary_path, encoding="utf-8") as fh:
+        ll = (json.load(fh).get("linux_logs") or {})
+    verdicts = {d["path"]: d["ran"] for d in ll.get("downloads", [])}
+    out = Counter()
+    rows = []
+    for t in truth:
+        for path, expect in [(p, True) for p in t.get("must_run", [])] + [(p, False) for p in t.get("must_not_run", [])]:
+            got = verdicts.get(path)
+            if got is None:
+                key = "not_listed"
+            elif got == "yes":
+                key = "correct" if expect else "false_positive"
+            elif got == "no":
+                key = "false_negative" if expect else "correct"
+            else:
+                key = "indeterminate"     # unknown or possible_access: never counted as ran
+            out[key] += 1
+            rows.append({"path": path, "expected_ran": expect, "reported": got, "result": key})
+    return {**dict(out), "items": rows}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", help="ground_truth.jsonl file(s) followed by records.jsonl")
     ap.add_argument("--json", help="write the scores here")
+    ap.add_argument("--summary", help="summary.json of the same run (scores the agent-download checks)")
     args = ap.parse_args()
     truth = load_jsonl(args.files[:-1])
     records = load_jsonl(args.files[-1:])
@@ -64,6 +120,7 @@ def main() -> int:
     s = Counter()
     provenance = Counter()
     misses = []
+    execution = defaultdict(Counter)
     for t in truth:
         group = "deleted" if t.get("deleted_from_db") else "kept"
         s[f"prompts_{group}"] += 1
@@ -89,6 +146,7 @@ def main() -> int:
                 misses.append({"type": "tool_call", "step": t["step"], "tool": call["name"]})
                 continue
             c = sorted(cands, key=lambda x: x["provenance"] != "intact")[0]
+            score_execution(execution[t.get("logging") or "unspecified"], call, c)
             s[f"calls_{group}_found"] += 1
             provenance[f"call:{c['provenance']}"] += 1
             if c["attribution"] == "unattributed":
@@ -117,6 +175,8 @@ def main() -> int:
         "unattributed_rate": {"kept": ratio("calls_kept_unattributed", "calls_kept_found"),
                               "deleted": ratio("calls_deleted_unattributed", "calls_deleted_found")},
         "injection_detection": ratio("injected_calls_flagged", "injected_calls"),
+        "execution": {variant: execution_report(c) for variant, c in sorted(execution.items())},
+        "agent_downloads": score_downloads(truth, args.summary) if args.summary else None,
         "counts": dict(s),
         "provenance_of_found": dict(provenance),
         "misses": misses[:200],

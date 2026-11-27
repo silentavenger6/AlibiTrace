@@ -599,3 +599,15 @@ details.thinking[open] .think-preview { visibility: hidden; }
 .verdict.danger { background: var(--danger-bg); color: var(--danger); }
 .verdict.neutral { background: var(--surface-3); color: var(--muted); }
 .drawer-section > .disk-check, .drawer-section > .dc-row { margin-bottom: 10px; }
+
+/* Linux logging coverage bars (execlinux.js) */
+.cov-bars { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.cov-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.cov-label { flex: 0 0 150px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cov-bar { position: relative; flex: 1 1 auto; height: 12px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
+.cov-session { position: absolute; top: 0; bottom: 0; background: var(--accent-weak); }
+.cov-span { position: absolute; top: 3px; bottom: 3px; border-radius: 2px; }
+.cov-span.ok { background: var(--ok); }
+.cov-span.part { background: var(--warn); }
+.cov-span.no { background: var(--danger); }
+@media (max-width: 640px) { .cov-label { flex-basis: 90px; } }

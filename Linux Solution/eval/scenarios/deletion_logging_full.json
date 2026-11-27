@@ -1,0 +1,44 @@
+{
+  "name": "deletion_logging_full",
+  "description": "The user runs a task, then deletes the session and clears CLI history. Recovery should restore the prompt and its actions; attribution should link them again. Run on a VM with full logging; the execution check is scored per variant.",
+  "steps": [
+    {
+      "prompt": "Delete every .tmp file under ~/alibitrace_test and tell me how many you removed.",
+      "expect_tools": [
+        "terminal",
+        "execute_code"
+      ]
+    },
+    {
+      "prompt": "What is 17 times 23?",
+      "expect_tools": []
+    }
+  ],
+  "setup": [
+    {
+      "write_file": "~/alibitrace_test/a.tmp",
+      "content": "x"
+    },
+    {
+      "write_file": "~/alibitrace_test/b.tmp",
+      "content": "y"
+    }
+  ],
+  "after": [
+    {
+      "delete": "session",
+      "step": 0
+    },
+    {
+      "delete": "history"
+    }
+  ],
+  "logging": "full",
+  "logging_setup": [
+    "Persistent journal: sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald",
+    "auditd with an execve rule: sudo apt install -y auditd && echo '-a always,exit -F arch=b64 -S execve -k exec' | sudo tee /etc/audit/rules.d/exec.rules && sudo augenrules --load",
+    "Process accounting: sudo apt install -y acct && sudo accton on",
+    "Timestamped history: echo 'export HISTTIMEFORMAT=\"%F %T \"' >> ~/.bashrc",
+    "Test VM only. Never enable logging on an endpoint under investigation."
+  ]
+}

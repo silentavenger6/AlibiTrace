@@ -24,7 +24,7 @@ function execIndex() {
   const idx = state.cur.idx;
   if (idx.execByCall) return idx.execByCall;
   const m = new Map();
-  idx.execRecords = state.cur.records.filter(r => r.artifact_type === "execution" && r.app === "windows" && r.extra?.source);
+  idx.execRecords = state.cur.records.filter(r => r.artifact_type === "execution" && (r.app === "windows" || r.app === "linux") && r.extra?.source);
   for (const r of idx.execRecords) for (const c of r.extra.calls || []) {
     if (!m.has(c.record_id)) m.set(c.record_id, []);
     m.get(c.record_id).push(r);
@@ -32,7 +32,8 @@ function execIndex() {
   idx.execByCall = m;
   return m;
 }
-const execSummary = () => state.cur?.summary?.execution || null;
+const execSummary = () => state.cur?.summary?.execution || state.cur?.summary?.linux_logs || null;
+const execIsLinux = () => !state.cur?.summary?.execution && !!state.cur?.summary?.linux_logs;
 
 function execStatusPill(status, title) {
   const [icon, label, tone] = EXEC_STATUS[status] || EXEC_STATUS.missing;
@@ -72,6 +73,7 @@ const noChatFlag = e => e.no_chat
 function execChecks(call) {
   const info = call.extra?.execution;
   if (!info) return null;
+  if (execIsLinux()) return linuxExecChecks(call, info);
   const recs = (execIndex().get(call.record_id) || []).slice().sort((a, b) => (a.timestamp_utc || "").localeCompare(b.timestamp_utc || ""));
   const rows = [];
   if (info.arguments_logged === false) {
@@ -113,6 +115,7 @@ const shortPath = p => String(p || "").replace(/^\\(?:VOLUME\{[^}]*\}|Device\\Ha
 /* The drawer section for one execution record. */
 function execDetail(r) {
   const e = r.extra || {};
+  if (r.app === "linux") return linuxExecDetail(r);
   const kv = pairs => h("dl", { class: "kv" }, pairs.filter(([, v]) => v != null && v !== "" && v !== false).flatMap(([k, v]) => [h("dt", null, k), h("dd", null, v)]));
   const dl = e.agent_download;
   return [kv([
@@ -184,7 +187,8 @@ function kapeCard(kape) {
 
 function renderExecution(body) {
   const ex = execSummary();
-  if (!ex) { body.append(h("div", { class: "card empty" }, "Execution evidence (Prefetch, Amcache, SRUM) applies to Windows collections only.")); return; }
+  if (ex && execIsLinux()) { renderLinuxExecution(body, ex); return; }
+  if (!ex) { body.append(h("div", { class: "card empty" }, "No execution evidence in this case: Windows needs Prefetch, Amcache or SRUM; Linux needs the system logs check (not run with --no-system-logs).")); return; }
   execIndex();
   const recs = state.cur.idx.execRecords;
   const calls = state.cur.idx.actions;
@@ -272,6 +276,7 @@ function renderExecution(body) {
 function execOverviewNote() {
   const ex = execSummary();
   if (!ex) return null;
+  if (execIsLinux()) return linuxOverviewNote(ex);
   const missing = EXEC_SOURCES.filter(([k]) => ex.sources?.[k]?.status !== "found").map(([, label]) => label);
   const ran = (ex.downloads || []).filter(d => d.ran === "yes").length;
   const noChat = (ex.agent_runs_no_chat || 0) + (ex.agent_srum_rows_no_chat || 0);

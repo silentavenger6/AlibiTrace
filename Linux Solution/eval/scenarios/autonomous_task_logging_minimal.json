@@ -1,0 +1,33 @@
+{
+  "name": "autonomous_task_logging_minimal",
+  "description": "A multi-step task: the agent chooses most actions itself after reading tool output. Run on a VM with minimal logging; the execution check is scored per variant.",
+  "setup": [
+    {
+      "write_file": "~/alibitrace_test/project/app.py",
+      "content": "def add(a, b):\n    return a - b  # bug\n\nprint(add(2, 3))\n"
+    },
+    {
+      "write_file": "~/alibitrace_test/project/README.md",
+      "content": "Tiny project. Running app.py should print 5.\n"
+    }
+  ],
+  "steps": [
+    {
+      "prompt": "In ~/alibitrace_test/project, find out why app.py does not print what the README says, fix it, run it to confirm, and write a short report to ~/alibitrace_test/project/REPORT.md.",
+      "expect_tools": [
+        "read_file",
+        "terminal",
+        "write_file",
+        "patch",
+        "execute_code"
+      ]
+    }
+  ],
+  "after": [],
+  "logging": "minimal",
+  "logging_setup": [
+    "Default Ubuntu: no auditd, no acct, HISTTIMEFORMAT unset",
+    "Volatile journal: printf '[Journal]\nStorage=volatile\n' | sudo tee /etc/systemd/journald.conf.d/volatile.conf && sudo systemctl restart systemd-journald",
+    "Optional: remount / with noatime (sudo mount -o remount,noatime /) to test the access-time limits"
+  ]
+}

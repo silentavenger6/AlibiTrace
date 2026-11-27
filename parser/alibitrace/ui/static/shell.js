@@ -238,6 +238,7 @@ async function renderCase(app, r) {
     ["timeline", "Timeline", cur.records.length],
   ];
   if (sm.execution) tabs.splice(3, 0, ["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
+  else if (sm.linux_logs && !sm.linux_logs.error) tabs.splice(3, 0, ["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
   const tabBar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([t, label, n]) =>
     h("a", { class: "tab", role: "tab", href: caseHash(r.id, t), "aria-selected": String(r.tab === t) }, label, n != null ? h("span", { class: "count" }, fmtN(n)) : null)));
   // #/case/<id>/record/<record id>: a link to one record, opened where it happened
