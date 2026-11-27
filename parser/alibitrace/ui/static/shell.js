@@ -237,6 +237,7 @@ async function renderCase(app, r) {
     ["actions", "Actions", idx.actions.length],
     ["timeline", "Timeline", cur.records.length],
   ];
+  if (sm.execution) tabs.splice(3, 0, ["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
   const tabBar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([t, label, n]) =>
     h("a", { class: "tab", role: "tab", href: caseHash(r.id, t), "aria-selected": String(r.tab === t) }, label, n != null ? h("span", { class: "count" }, fmtN(n)) : null)));
   // #/case/<id>/record/<record id>: a link to one record, opened where it happened
@@ -261,6 +262,7 @@ async function renderCase(app, r) {
   if (r.tab === "conversations") { page.classList.add("wide"); renderConversations(body, r.sub); }
   else if (r.tab === "actions") renderActions(body);
   else if (r.tab === "timeline") renderTimeline(body);
+  else if (r.tab === "execution") renderExecution(body);
   else renderOverview(body);
 }
 

@@ -298,6 +298,8 @@ function callItem(r) {
     h("span", { class: "actions" }, inspectBtn(r))));
   el.append(...argsView(r));
   if (ops.length) el.append(diskChecks(ops, recordLink));
+  const xc = execChecks(r);
+  if (xc) el.append(xc);
   if (r.attribution === "autonomous" && r.proximate_trigger_id) {
     const trig = idx.byId.get(r.proximate_trigger_id);
     el.append(h("div", { class: "why" }, "Chosen after reading:", recordLink(r.proximate_trigger_id, trig ? summarize(trig, 100) : null)));

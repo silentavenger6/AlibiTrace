@@ -1,0 +1,33 @@
+Description: PECmd, AmcacheParser and SrumECmd, then AlibiTrace with the Windows execution check
+Category: AlibiTrace
+Author: AlibiTrace
+Version: 1.0
+Id: 2b6d9e14-7f3a-4c88-9d21-5a0e3c7b8f46
+ExportFormat: csv
+Processors:
+    -
+        Executable: PECmd.mkape
+        CommandLine: ""
+        ExportFormat: ""
+    -
+        Executable: AmcacheParser.mkape
+        CommandLine: ""
+        ExportFormat: ""
+    -
+        Executable: SrumECmd.mkape
+        CommandLine: ""
+        ExportFormat: ""
+    -
+        Executable: AlibiTrace.mkape
+        CommandLine: ""
+        ExportFormat: ""
+# Documentation
+# Compound module: KAPE's standard modules write their CSVs to <mdest>\ProgramExecution (PECmd,
+# AmcacheParser) and <mdest>\SRUMDatabase (SrumECmd); AlibiTrace (writing to <mdest>\AlibiTrace)
+# finds them there on its own, as it finds MFTECmd's output in <mdest>\FileSystem.
+# Collect with the AlibiTrace_Execution target as well as the application targets.
+# PECmd.exe, AmcacheParser.exe and SrumECmd.exe must be in KAPE\Modules\bin (Eric Zimmerman's tools page).
+# To run the file check too, run AlibiTrace_FileSystem first: the AlibiTrace run here then sees
+# every CSV (the FileSystem module's own AlibiTrace run is overwritten by this one).
+# CSVs are recognised by header row, so the PECmd timeline file and every Amcache *FileEntries file are used.
+# Module order and the <mdest> folder names need checking on the VM's KAPE build.

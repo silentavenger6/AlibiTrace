@@ -85,6 +85,62 @@ module output. Only the paths the agent's calls name and the files changed while
 a call ran are kept in memory. `summary.json` lists the CSVs with their SHA-256
 and the journal's time coverage per volume.
 
+## Execution check: programs the agent ran (Prefetch, Amcache, SRUM)
+
+Windows records which programs started, which program files exist and how much
+CPU, disk and network each program used. The parser matches that to the agent's
+tool calls by time, the way the file check matches file changes:
+
+| Source | Tool | What it gives | Matched to a call by |
+|---|---|---|---|
+| Prefetch (`C:\Windows\Prefetch\*.pf`) | PECmd | the last 8 start times and the run count of each program | a start between the call and its result (+10 s, Prefetch's delay); stronger when the command names the program |
+| Amcache (`Amcache.hve`) | AmcacheParser | program files with SHA-1 and the time they were first recorded | first recorded while the call ran (+60 s) |
+| SRUM (`SRUDB.dat`) | SrumECmd | CPU cycles, disk and network bytes per program, per hour | the call ran in that hour **and** the call is already known to have run that program |
+
+What comes out of it:
+
+- **Calls logged without arguments** (rebuilt from `agent.log`) show the
+  programs that started while they ran.
+- **Programs the agent downloaded or wrote** (any write, copy or download of an
+  `.exe`, `.dll`, `.msi`, `.ps1` ... that the file check resolved) are flagged
+  when Prefetch, Amcache or SRUM shows them, with their SHA-1 and first run.
+- **Agent activity with no surviving chat**: runs and SRUM hours of the agent's
+  own programs (Hermes, Ollama, OpenClaw, LM Studio) at times no message or tool
+  call of that agent covers (10 minutes either side; for SRUM, the hour).
+
+Matches are labelled with how they were found (`time_window`, `command`,
+`same_hour` ...). A time match alone does not prove the agent started the
+program: anything else running in the same seconds matches too. Background
+Windows programs (`svchost`, `RuntimeBroker` ...) are left out unless the
+command names them.
+
+Every source has a status in `summary.json` (`execution.sources`): **found**,
+**empty** (CSV with no rows) or **missing**, and every tool call an
+`extra.execution.status`: `matched`, `none` (Prefetch was checked, nothing
+started) or `not_checked` with the reason. The web UI's Execution tab shows the
+missing sources in red, with what they would have shown.
+
+Collect with the `AlibiTrace_Execution` target and run the `AlibiTrace_Execution`
+compound module, or by hand:
+
+```powershell
+.\PECmd.exe -d 'E:\Evidence\Collection\C\Windows\Prefetch' --csv E:\Evidence\Collection\alibitrace\exec
+```
+
+```powershell
+.\AmcacheParser.exe -f 'E:\Evidence\Collection\C\Windows\appcompat\Programs\Amcache.hve' -i --csv E:\Evidence\Collection\alibitrace\exec
+```
+
+```powershell
+.\SrumECmd.exe -d 'E:\Evidence\Collection\C' --csv E:\Evidence\Collection\alibitrace\exec
+```
+
+The CSVs are found the same way as MFTECmd's: by header row, in the collection,
+in `--fs-evidence` folders, or in KAPE's `<mdest>\ProgramExecution` and
+`<mdest>\SRUMDatabase`. The new records are `execution` records with app
+`windows`; their `source_file` and `source_sha256` are the CSV's, and
+`extra.artifact_path` names the original artifact.
+
 ## Tests and packaging
 
 ```powershell

@@ -92,8 +92,10 @@ def _main(argv: list | None = None) -> int:
     p.add_argument("--ollama-models", action="append", default=[], help="original custom Ollama model root")
     p.add_argument("--extract-attachments", action="store_true", help="export bounded desktop attachment copies")
     p.add_argument("--fs-evidence", action="append", default=[],
-                   help="folder holding MFTECmd CSV output of $MFT and $J for the Windows file check (repeatable); "
-                        "the collection itself and KAPE's <mdest>/FileSystem are searched too")
+                   help="folder holding Eric Zimmerman CSV output for Windows collections (repeatable): MFTECmd "
+                        "($MFT, $J) for the file check, PECmd, AmcacheParser and SrumECmd for execution evidence; "
+                        "the collection itself and KAPE's <mdest>/FileSystem, ProgramExecution and SRUMDatabase "
+                        "are searched too")
     p.add_argument("-v", "--verbose", action="store_true")
 
     c = sub.add_parser("carve", help="carve a raw image (swap, unallocated) on its own")

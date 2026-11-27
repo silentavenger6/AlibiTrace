@@ -27,6 +27,8 @@ function renderOverview(body) {
     tile(missingTotal, "Missing", "known to exist, not retrieved", missingTotal ? "alert" : ""),
     tile(warnings.length, "Warnings", "from the parser", warnings.length ? "warn" : "")));
   body.append(modelsCard(sm.models));
+  const xn = execOverviewNote();
+  if (xn) body.append(xn);
   const sessionsSlot = h("div");   // sessions and what is missing go here; they are built below
   body.append(sessionsSlot);
   body.append(promptRiskCard(cur, sm.prompt_risk));

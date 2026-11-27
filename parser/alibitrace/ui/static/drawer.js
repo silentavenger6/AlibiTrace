@@ -55,6 +55,8 @@ function openDrawer(r, push = false, back = false) {
     if (res) parts.push(sec(`Output · ${res.tool_status || "result"}`, longText(res.tool_result, "out", 50000), h("div", { class: "row more" }, recordLink(res.record_id, "Open the output record"))));
     const ops = idx.fileOps.get(r.tool_call_id ? key(r.session_id, r.tool_call_id) : "record:" + r.record_id);
     if (ops?.length) parts.push(sec("Files", diskChecks(ops, recordLink)));
+    const xc = execChecks(r);
+    if (xc) parts.push(sec("Programs run (Prefetch, Amcache, SRUM)", xc));
   } else if (r.artifact_type === "file_operation") {
     const e = r.extra || {};
     const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id))
@@ -87,6 +89,8 @@ function openDrawer(r, push = false, back = false) {
         e.group_count > (e.group_sample || []).length ? h("li", { class: "faint" }, `\u2026 and ${fmtN(e.group_count - e.group_sample.length)} more`) : null) : null],
       ["Note", r.notes || null],
     ])));
+  } else if (r.artifact_type === "execution" && r.app === "windows" && r.extra?.source) {
+    parts.push(sec("Execution evidence", ...execDetail(r)));
   } else if (r.artifact_type === "tool_result") {
     const call = r.tool_call_id ? idx.callByKey.get(key(r.session_id, r.tool_call_id)) : null;
     if (call) parts.push(sec("Produced by", recordLink(call.record_id)));

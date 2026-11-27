@@ -97,10 +97,7 @@ def _ntfs_loader(ctx, source, out_dir: str, fs_evidence: list):
     if source.os != "windows":
         return None
     from . import ntfs
-    dirs = [str(getattr(source, "root", "") or "")] + list(fs_evidence)
-    sibling = os.path.join(os.path.dirname(os.path.abspath(out_dir)), "FileSystem")
-    if os.path.isdir(sibling):
-        dirs.append(sibling)
+    dirs = _evidence_dirs(source, out_dir, fs_evidence)
     for d in fs_evidence:
         if not os.path.isdir(d):
             ctx.warn(f"--fs-evidence {d}: not a folder")
@@ -123,6 +120,34 @@ def _ntfs_loader(ctx, source, out_dir: str, fs_evidence: list):
             ctx.warn("no $J CSV: Windows file checks use $MFT times only (no change history)")
         return ev
     return load
+
+
+# KAPE writes each module's output to <mdest>/<category>: MFTECmd to FileSystem, PECmd and
+# AmcacheParser to ProgramExecution, SrumECmd to SRUMDatabase. AlibiTrace writes to <mdest>/AlibiTrace.
+KAPE_MODULE_FOLDERS = ("FileSystem", "ProgramExecution", "SRUMDatabase")
+
+
+def _evidence_dirs(source, out_dir: str, fs_evidence: list) -> list:
+    dirs = [str(getattr(source, "root", "") or "")] + list(fs_evidence)
+    mdest = os.path.dirname(os.path.abspath(out_dir))
+    dirs += [os.path.join(mdest, f) for f in KAPE_MODULE_FOLDERS if os.path.isdir(os.path.join(mdest, f))]
+    return dirs
+
+
+def _execution_check(ctx, source, out_dir: str, fs_evidence: list, records: list) -> dict:
+    """Windows: Prefetch, Amcache and SRUM (PECmd, AmcacheParser, SrumECmd CSVs) against the tool calls."""
+    from . import winexec
+    csvs = winexec.find_csvs(_evidence_dirs(source, out_dir, fs_evidence))
+    summary = winexec.check_execution(records, csvs, host=source.host, os_name=source.os)
+    summary["csv_files"] = [{"path": p, "kind": kind, "sha256": _sha256_file(p), "size": os.path.getsize(p)}
+                            for kind, paths in csvs.items() for p in paths]
+    for w in summary.pop("warnings", []):
+        ctx.warn(w)
+    missing = [f"{winexec.SOURCE_LABEL[s]} ({v['tool']})" for s, v in summary["sources"].items() if v["status"] != "found"]
+    if missing:
+        ctx.warn("execution evidence not in this collection: " + ", ".join(missing)
+                 + "; collect with the AlibiTrace_Execution target and run the AlibiTrace_Execution module")
+    return summary
 
 
 def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[list] = None,
@@ -208,6 +233,10 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             ctx.summary["file_checks"] = check_files(records, source.bodyfile(), source.os,
                                                      _ntfs_loader(ctx, source, out_dir, fs_evidence or []))
             assign_ids(records)
+            if source.os == "windows":
+                # After the file check, so programs the agent wrote are known by their resolved path.
+                ctx.summary["execution"] = _execution_check(ctx, source, out_dir, fs_evidence or [], records)
+                assign_ids(records)
         from .correlation import runtime_candidates
         correlations = runtime_candidates(records)
         from .gaps import find_gaps

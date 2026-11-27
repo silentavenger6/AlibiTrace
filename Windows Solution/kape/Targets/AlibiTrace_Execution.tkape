@@ -1,0 +1,27 @@
+Description: Prefetch, Amcache and SRUM for the AlibiTrace execution check (programs the agent ran)
+Author: AlibiTrace
+Version: 1.0
+Id: 8c2f7a61-3b9e-4d05-a1f4-6e0b92d4c7a3
+RecreateDirectories: true
+Targets:
+    -
+        Name: Prefetch
+        Category: Prefetch
+        Path: Prefetch.tkape
+        Comment: "C:\Windows\Prefetch\*.pf: the last eight start times and run count of each program"
+    -
+        Name: Amcache
+        Category: ApplicationCompatibility
+        Path: Amcache.tkape
+        Comment: "Amcache.hve: program files present on the host, with SHA-1 and first-seen time"
+    -
+        Name: SRUM
+        Category: SRUM
+        Path: SRUM.tkape
+        Comment: "SRUDB.dat (and the SOFTWARE hive SrumECmd uses): CPU, disk and network use per program, per hour"
+# Documentation
+# Compound target: uses KAPE's standard Prefetch, Amcache and SRUM targets (install them with kape.exe --sync).
+# Amcache.hve and SRUDB.dat are locked while Windows runs, so KAPE must run as Administrator.
+# Prefetch is off on some hosts (EnablePrefetcher = 0, Windows Server, some SSD installs); the
+# parser then reports Prefetch as missing rather than "no program ran".
+# Prefetch keeps 8 run times per program and about 1024 programs; SRUM keeps about 30 to 60 days.
