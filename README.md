@@ -75,14 +75,13 @@ Sample data may contain real credentials. Treat it with care and don't share it 
    ![Zipped collection](docs/images/image-3.png)
 
 ## 5. Start the web UI
-1. Run `python -m alibitrace ui` (from the `parser` folder, or `alibitrace ui` after installing, see Part B).
-   To also score every prompt with the malicious-prompt classifier, run
-   `powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1` instead. It keeps everything in the project's one
-   virtual environment, `.venv` at the repo root (built on Python 3.10-3.13, since onnxruntime has no build for
-   newer versions yet), not in your global Python. After the first run, `alibitrace ui` also works in a shell where
-   `.venv\Scripts\Activate.ps1` is active. It needs the model folder `parser\alibitrace\prompt_risk_transformer\`
-   (not in git, see [parser/training/TRAINING_README.md](parser/training/TRAINING_README.md)). Without it, cases parse as usual but
-   prompts are not scored.
+1. Run `git lfs pull` and `python -m pip install -e ./parser` from the repo root (Python 3.10-3.14, since
+   onnxruntime has no build for newer versions yet), then `alibitrace ui`. The malicious-prompt classifier is part
+   of the install: `git lfs pull` fetches its model, `parser\alibitrace\prompt_risk_transformer\` (stored with Git LFS,
+   see [parser/training/TRAINING_README.md](parser/training/TRAINING_README.md)), and pip installs its runtime.
+   To keep it out of your global Python, run `powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1` instead: it
+   installs into `.venv` at the repo root and starts the UI. If the classifier cannot be loaded, cases still parse,
+   prompts are not scored, and the case's warnings say why.
 
    ![Starting the UI](docs/images/image-2.png)
 2. Upload the zipped evidence, or a sample: `sample_data\Windows Sample.zip` (Windows/KAPE) or `sample_data\Linux Sample.tar.gz` (Linux/UAC).

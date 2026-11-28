@@ -43,12 +43,15 @@ Pick the one that matches the suspect computer. The exact commands are in the [R
 
 ## Step 2: Start AlibiTrace
 
-On your analysis computer, in the AlibiTrace folder:
+On your analysis computer, in the AlibiTrace folder, with Python 3.10 to 3.14:
 
 ```powershell
+git lfs pull
 python -m pip install -e ./parser
 alibitrace ui
 ```
+
+`git lfs pull` fetches the malicious-prompt classifier's model, and the install includes its runtime (onnxruntime), so every prompt gets a risk score.
 
 Your browser opens at **http://127.0.0.1:8765**.
 
@@ -60,11 +63,11 @@ Handy options:
 | `--cases D:\MyCases` | Store cases in this folder (default `~/alibitrace-cases`) |
 | `--no-browser` | Don't open the browser automatically |
 
-> Don't want to install? `cd parser` then `python -m alibitrace ui` works from a plain download.
+> Prefer not to touch your global Python? `powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1` does the same
+> install in a private `.venv` at the repo root and starts the UI.
 
-**Optional risk score:** to have every prompt scored by the malicious-prompt classifier, start with
-`powershell -ExecutionPolicy Bypass -File parser\run_ui.ps1`.
-This needs a model folder that is not included in the repo. Without it everything still works; the risk score just shows "–".
+If the risk score shows "–", the classifier could not be loaded when that case was parsed; the case's warnings say why.
+Fix that, then use **Parse again** under Case details.
 
 ![Starting the UI](docs/images/image-2.png)
 

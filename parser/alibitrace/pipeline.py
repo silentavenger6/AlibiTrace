@@ -349,9 +349,11 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
         models = identify_models(records)
         from .keywords import find_keywords
         keywords = find_keywords(records)
-        from .prompt_risk import scan_prompts
+        from .prompt_risk import scan_prompts, unavailable_reason
         progress.stage("classify")
         prompt_risk = scan_prompts(records)
+        if prompt_risk is None:
+            ctx.warn(f"Prompts were not scored: the prompt classifier is not available: {unavailable_reason()}")
         progress.stage("write")
         records.sort(key=lambda r: (r.timestamp_utc is None, r.timestamp_utc or "", r.app, r.session_id or "",
                                     r.sequence if r.sequence is not None else -1, r.artifact_type))

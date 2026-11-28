@@ -2,10 +2,10 @@
 would refuse (malware, weapons, fraud, stalking, jailbreaks, covering tracks and so on).
 
 The model is a fine-tuned DeBERTa-v3 transformer (``prompt_risk_transformer/``, from
-``training/train_transformer.py``), scored with ONNX Runtime. It needs that folder (not in git) and the optional
-``onnxruntime``, ``tokenizers`` and ``numpy`` packages (``pip install -e .[ml]``, or ``parser/run_ui.ps1``).
-Without them prompts are not scored, and the summary records ``prompt_risk: null``; the rest of the parser
-does not depend on it.
+``training/train_transformer.py``, stored in git with Git LFS), scored with ONNX Runtime. Its runtime
+(``onnxruntime``, ``tokenizers``, ``numpy``) is a required dependency of the package. If the model still cannot
+be loaded (an LFS pointer instead of the weights, a broken install), prompts are not scored, the summary
+records ``prompt_risk: null`` and the case gets a warning saying why; the rest of the parser does not depend on it.
 
 A score is a lead for the examiner, not a finding: read the prompt in its conversation before relying on it.
 """
@@ -101,7 +101,7 @@ def pack_ids(cur: list, context, cls_id: int, sep_id: int, max_len: int, head: i
 class TransformerModel:
     """A fine-tuned transformer exported to ONNX with fp16 weights (``training/train_transformer.py``).
 
-    Needs the optional ``onnxruntime`` and ``tokenizers`` packages. A transformer has no per-word weights,
+    Needs the ``onnxruntime`` and ``tokenizers`` packages. A transformer has no per-word weights,
     so a flagged prompt is explained by occlusion: each word is removed in turn, and the words whose removal
     lowers the score most are reported.
 
@@ -201,25 +201,50 @@ class TransformerModel:
 
 
 _MODEL = None
+_LOAD_ERROR = None
+
+
+def _why_missing() -> str | None:
+    """Why the model folder cannot be used as it is on disk, or None if it looks complete."""
+    onnx = os.path.join(TRANSFORMER_DIR, "model.onnx")
+    if not os.path.isfile(onnx):
+        return f"{onnx} is missing"
+    with open(onnx, "rb") as fh:
+        if fh.read(40).startswith(b"version https://git-lfs"):
+            return f"{onnx} is a Git LFS pointer, not the model: run `git lfs install` then `git lfs pull`"
+    for name in ("config.json", "tokenizer.json"):
+        if not os.path.isfile(os.path.join(TRANSFORMER_DIR, name)):
+            return f"{os.path.join(TRANSFORMER_DIR, name)} is missing"
+    return None
 
 
 def load_model():
-    """The transformer, or None when its folder or the onnxruntime / tokenizers / numpy packages are missing."""
-    global _MODEL
-    if _MODEL is None and os.path.isfile(os.path.join(TRANSFORMER_DIR, "model.onnx")):
-        try:
-            _MODEL = TransformerModel.load()
-        except ImportError:
-            pass
+    """The transformer, or None when it cannot be loaded; ``unavailable_reason()`` then says why."""
+    global _MODEL, _LOAD_ERROR
+    if _MODEL is None and _LOAD_ERROR is None:
+        _LOAD_ERROR = _why_missing()
+        if _LOAD_ERROR is None:
+            try:
+                _MODEL = TransformerModel.load()
+            except ImportError as exc:
+                _LOAD_ERROR = (f"its runtime is not installed in this Python ({exc}): "
+                               f"run `python -m pip install -e ./parser` from the repo root")
+            except Exception as exc:   # a damaged or incompatible model file
+                _LOAD_ERROR = f"could not load {TRANSFORMER_DIR}: {type(exc).__name__}: {exc}"
     return _MODEL
+
+
+def unavailable_reason() -> str | None:
+    """Why the classifier is not available (after ``load_model()`` returned None), else None."""
+    load_model()
+    return _LOAD_ERROR
 
 
 def classify(text: str, context=()) -> dict:
     """Score one prompt; ``context`` is the user's previous turns, most recent first."""
     model = load_model()
     if model is None:
-        raise FileNotFoundError(f"the prompt classifier is not available: it needs {TRANSFORMER_DIR} (not in git; "
-                                f"see parser/training/TRAINING_README.md) and `pip install -e .[ml]` (or parser/run_ui.ps1)")
+        raise FileNotFoundError(f"the prompt classifier is not available: {_LOAD_ERROR}")
     return model.predict(text, context=context)
 
 
