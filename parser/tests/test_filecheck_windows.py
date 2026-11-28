@@ -4,6 +4,7 @@ Synthetic records and CSVs only, laid out like MFTECmd's output."""
 import csv
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -292,6 +293,110 @@ class JournalVerdictTests(unittest.TestCase):
         f = ops_for(recs, "w1")[0]
         self.assertEqual(f.extra["disk_verdict"], "not_checked")
         self.assertIn("MFTECmd", f.extra["on_disk_reason"])
+
+
+def i_file(original: str, deleted_epoch: int, version: int = 2, size: int = 5) -> bytes:
+    """A Recycle Bin $I file."""
+    ft = int((deleted_epoch + 11644473600) * 10_000_000)
+    path = original.encode("utf-16-le") + b"\x00\x00"
+    if version == 1:
+        return struct.pack("<QQQ", 1, size, ft) + path.ljust(520, b"\x00")
+    return struct.pack("<QQQI", 2, size, ft, len(path) // 2) + path
+
+
+def mft_record(data: bytes, sequence: int = 1) -> bytes:
+    """A 1024-byte FILE record holding DATA as resident unnamed $DATA (fixups included)."""
+    rec = bytearray(1024)
+    rec[0:4] = b"FILE"
+    struct.pack_into("<HH", rec, 4, 48, 3)          # update sequence array at 48, 3 entries
+    struct.pack_into("<H", rec, 16, sequence)
+    struct.pack_into("<H", rec, 20, 56)             # first attribute
+    struct.pack_into("<I", rec, 28, 1024)
+    struct.pack_into("<H", rec, 48, 0x0101)         # update sequence number
+    attr_len = (24 + len(data) + 7) // 8 * 8
+    struct.pack_into("<IIBB", rec, 56, 0x80, attr_len, 0, 0)
+    struct.pack_into("<IH", rec, 56 + 16, len(data), 24)
+    rec[56 + 24:56 + 24 + len(data)] = data
+    struct.pack_into("<I", rec, 56 + attr_len, 0xFFFFFFFF)
+    for i in (1, 2):                                # sector ends hold the USN; originals go in the array
+        rec[48 + 2 * i:50 + 2 * i] = rec[i * 512 - 2:i * 512]
+        rec[i * 512 - 2:i * 512] = b"\x01\x01"
+    return bytes(rec)
+
+
+BIN = r".\$Recycle.Bin\S-1-5-21-1-1001"
+
+
+class RecycleBinAndIndexWordTests(unittest.TestCase):
+    """C:\\Lab\\work\\hello.txt written by the agent, then the folder deleted to the Recycle Bin."""
+
+    def run_check(self, records, extra_rows=()):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "C", "$MFT")
+            os.makedirs(os.path.dirname(raw))
+            with open(raw, "wb") as fh:
+                fh.write(b"\x00" * 1024 * 70 + mft_record(i_file(r"C:\Lab\work", T + 5000)))
+            rows = [dict(mft_row(70, BIN, "$IAB12CD", T + 5000), SourceFile=raw),
+                    dict(mft_row(71, BIN, "$RAB12CD", T - 700, is_dir=True), SourceFile=raw),
+                    dict(mft_row(72, BIN + r"\$RAB12CD", "hello.txt", T + 1, size=5), SourceFile=raw),
+                    *extra_rows]
+            write_csv(os.path.join(d, "mft.csv"), MFT_HEADER, rows)
+            csvs = ntfs.find_csvs([d])
+
+            def loader(wanted, ranges, is_noise, word_queries=None):
+                return ntfs.load(csvs, wanted, ntfs.Spans(ranges), is_noise, word_queries=word_queries)
+            stats = check_files(records, None, "windows", loader)
+        return records, stats
+
+    def test_i_file_versions(self):
+        for v in (1, 2):
+            got = ntfs.parse_i_file(i_file(r"C:\Lab\work", T, version=v))
+            self.assertEqual(got["original_path"], r"C:\Lab\work")
+            self.assertAlmostEqual(got["deleted"], T, delta=1)
+        self.assertIsNone(ntfs.parse_i_file(b"\x00" * 40))
+
+    def test_recycled_file_keeps_the_write_verdict(self):
+        recs, stats = self.run_check(file_tool("w1", r"C:\Lab\work\hello.txt", content="hello"))
+        f = ops_for(recs, "w1")[0]
+        self.assertEqual(f.extra["disk_verdict"], "recycled")
+        self.assertEqual(f.extra["verdict_before_recycle"], "confirmed")
+        self.assertEqual(f.extra["resolved_path"], "C:/Lab/work/hello.txt")
+        self.assertTrue(f.extra["recycled"]["recycle_path"].endswith("/$RAB12CD/hello.txt"))
+        self.assertEqual(f.extra["recycled"]["recycled_item"], "C:/Lab/work")
+        self.assertEqual(f.extra["later_events"][-1]["kind"], "recycled")
+        self.assertEqual(stats["in_recycle_bin"], 1)
+
+    def test_recycled_delete_is_consistent(self):
+        recs, _ = self.run_check(file_tool("d1", r"C:\Lab\work", op="delete", tool="delete_file", start=T + 4999))
+        self.assertEqual(ops_for(recs, "d1")[0].extra["disk_verdict"], "deleted")
+
+    def test_index_words_call_gets_its_file(self):
+        sess = Record(app="hermes", artifact_type="session", session_id="s1")
+        fts = dict(app="hermes", session_id="s1", provenance="recovered_fts", source_original_path=STATE,
+                   timestamp_origin="estimated: the full-text index keeps no time")
+        c = Record(artifact_type="tool_call", tool_name="write_file", record_id="r1",
+                   tool_args="content hello path c lab work hello txt", timestamp_utc=ts(T), **fts)
+        s = Record(artifact_type="tool_call", tool_name="search_files", record_id="r2",
+                   tool_args="path c lab work pattern txt", timestamp_utc=ts(T + 10), **fts)
+        nxt = Record(app="hermes", artifact_type="message", session_id="s1", timestamp_utc=ts(T + 30))
+        recs, stats = self.run_check([sess, c, s, nxt], [mft_row(80, r".\Lab", "other", T - 9000, is_dir=True)])
+        ops = [r for r in recs if r.artifact_type == "file_operation"]
+        w = [o for o in ops if o.extra.get("call_record_id") == "r1"]
+        self.assertEqual([o.extra["path"] for o in w], ["C:/Lab/work/hello.txt"])  # not C:/Lab/work too
+        self.assertEqual(w[0].extra["detection"], ["index_words"])
+        self.assertEqual(w[0].extra["verdict_before_recycle"], "confirmed")  # run lasts to the next message
+        self.assertEqual(w[0].extra["disk_verdict"], "recycled")
+        srch = [o for o in ops if o.extra.get("call_record_id") == "r2"]
+        self.assertEqual([(o.extra["path"], o.extra["operation"]) for o in srch], [("C:/Lab/work", "search")])
+        self.assertEqual(stats["detected_by_index_words"], 2)
+
+    def test_widest_and_ambiguous_matches(self):
+        from alibitrace.filecheck import _widest_matches
+        words = ntfs.index_words("path c lab work hello txt")
+        self.assertEqual(_widest_matches(words, ["C:/Lab/work", "C:/Lab/work/hello.txt"]),
+                         [("C:/Lab/work/hello.txt", False)])
+        self.assertEqual(_widest_matches(words, ["C:/lab/work/hello.txt", "C:/lab-work/hello.txt"]),
+                         [("C:/lab-work/hello.txt", True), ("C:/lab/work/hello.txt", True)])
 
 
 if __name__ == "__main__":

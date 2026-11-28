@@ -42,3 +42,12 @@ dist/
 
 
 sample_data/buythedip.zip
+
+# graphify (local/non-portable artifacts)
+graphify-out/cache/
+graphify-out/cost.json
+graphify.db
+graphify-cache/
+graphify-out/graph.html
+graphify-out/.graphify_*.json
+graphify-out/.graphify_detect.json

@@ -111,6 +111,7 @@ function linuxExecDetail(r) {
     ["Measurement", m ? h("ul", { class: "files" }, Object.entries(m).filter(([, v]) => typeof v !== "object").map(([k, v]) => h("li", null, `${k}: ${v == null ? "not reported" : v}`))) : null],
     ["Agent program", e.agent_program ? AGENT_LABEL[e.agent_program] || e.agent_program : null],
     ["No surviving chat", e.no_chat ? `${plural(e.events, "record")}, ${fmtTs(e.first_utc)} – ${fmtTs(e.last_utc, false)}` : null],
+    ["Conversation", e.no_chat ? chatContext(tsMs(e.first_utc), tsMs(e.last_utc), e.agent_program || r.extra?.agent) : null],
     ["Sample", e.sample?.length ? h("ul", { class: "files" }, e.sample.map(s => h("li", null, `${fmtTs(s.time_utc, false)} ${s.text}`))) : null],
     ["Indicator", e.indicator ? `${e.indicator.replace(/_/g, " ")} (confidence ${e.confidence}; not confirmed tampering)` : null],
     ["Could also be", e.legitimate_explanations || null],
@@ -206,7 +207,7 @@ function renderLinuxExecution(body, ex) {
     .sort((a, b) => (a.timestamp_utc || "").localeCompare(b.timestamp_utc || ""));
   body.append(lxTable("Executions tied to tool calls", `system logs, times in ${tzLabel()}`, ["Time", "Source", "What ran", "Action", "Tie", "Claim", ""],
     matched.map(r => h("tr", null, h("td", { class: "nowrap" }, fmtTs(r.timestamp_utc)), h("td", null, lxSrc(r.extra.source)),
-      h("td", { class: "mono" }, (r.extra.cmdline || r.content || "").slice(0, 200)), h("td", null, r.extra.calls.map(c => callRefLink(c))),
+      h("td", { class: "mono" }, (r.extra.cmdline || r.content || "").slice(0, 200)), h("td", null, r.extra.calls.slice(0, 3).map(c => callContext(c))),
       h("td", null, ...lxBasis([...new Set(r.extra.calls.flatMap(c => c.detection))]), lxStrength(r.extra.strength)),
       h("td", null, lxClaim(r.extra.claim, r.extra.claim_means)), h("td", null, recordLink(r.record_id, "details")))),
     "No execution in the surviving system logs could be tied to a tool call by process lineage or command."));

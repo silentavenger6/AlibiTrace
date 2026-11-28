@@ -51,6 +51,7 @@ WINDOW_AFTER_S = 2       # the result is stored a moment after the command finis
 MAX_WINDOW_S = 900       # longer windows are capped (and noted) to keep the match meaningful
 MAX_WINDOW_ENTRIES = 10  # time-window hits per call are merged into directories down to this many
 MAX_RECORDS_PER_CALL = 40
+MAX_WORD_MATCHES = 5     # paths kept per call rebuilt from full-text index words
 
 NOISE_PREFIXES = ("/proc/", "/sys/", "/dev/", "/run/", "/tmp/", "/var/tmp/", "/var/cache/", "/var/lib/",
                   "/var/log/", "/snap/", "/var/snap/", "/var/spool/")
@@ -608,6 +609,109 @@ def _call_key(r: Record) -> Optional[tuple]:
     return (r.app, r.session_id, "record:" + ref) if ref else None
 
 
+def _estimated(r: Record) -> bool:
+    return (r.timestamp_origin or "").startswith("estimated")
+
+
+def _words_only(call: Record) -> bool:
+    """A tool call whose arguments survive only as full-text index words (no JSON)."""
+    if call.provenance != "recovered_fts" or not call.tool_args:
+        return False
+    try:
+        json.loads(call.tool_args)
+        return False
+    except (ValueError, TypeError):
+        return True
+
+
+def _widest_matches(words: list, paths: list) -> list:
+    """The paths whose words sit in WORDS, dropping those inside a longer match (C:/lab/work
+    inside C:/lab/work/hello.txt). Returns [(path, ambiguous)]: ambiguous when another path
+    has exactly the same words at the same place (the index cannot tell them apart)."""
+    spans = []
+    for p in paths:
+        pw = _ntfs.index_words(p)
+        s = _ntfs.find_run(words, pw)
+        if s is not None:
+            spans.append((s, s + len(pw), p))
+    keep = [(a, b, p) for a, b, p in spans
+            if not any(a2 <= a and b <= b2 and (a2, b2) != (a, b) for a2, b2, _ in spans)]
+    return [(p, sum(1 for a2, b2, _ in keep if (a2, b2) == (a, b)) > 1) for a, b, p in sorted(keep)]
+
+
+def _derived_file_record(call: Record, path: str, op: str, det: list, locator: str) -> Record:
+    """A file record the check adds for CALL. The check runs after attribution, so the record
+    carries its call's attribution, as attribution does for file records parsed from file tools."""
+    f = Record(app=call.app, artifact_type="file_operation", provenance=call.provenance,
+               host=call.host, os=call.os, timestamp_utc=call.timestamp_utc,
+               timestamp_origin=call.timestamp_origin, session_id=call.session_id,
+               sequence=call.sequence, channel=call.channel, tool_name=call.tool_name,
+               tool_call_id=call.tool_call_id, content=path,
+               sqlite_table=call.sqlite_table, sqlite_rowid=call.sqlite_rowid,
+               source_file=call.source_file, source_original_path=call.source_original_path,
+               source_sha256=call.source_sha256)
+    f.extra = {"path": path, "operation": op, "detection": list(det),
+               "confidence": "strong" if len(det) >= 2 else "candidate", "locator": locator}
+    if not call.tool_call_id:
+        f.extra["call_record_id"] = call.record_id
+    for name in ATTRIBUTION_FIELDS:
+        setattr(f, name, getattr(call, name))
+    if call.record_id:
+        f.corroborated_by.append(call.record_id)
+    return f
+
+
+def _detection_note(det: list, ambiguous: bool = False) -> str:
+    d = set(det)
+    if d == {"command", "time_window"}:
+        note = "Found by both parsing the command and the files changed while it ran"
+    elif d == {"command"}:
+        note = "Parsed from the command; not confirmed by file times"
+    elif d == {"time_window"}:
+        note = ("Changed on disk while this call ran; the command does not name it, so another "
+                "process may have changed it")
+    elif "index_words" in d:
+        note = ("Path matched from the words the full-text index kept of the call's arguments (punctuation "
+                "and case are lost), against the paths on disk"
+                + ("; also changed on disk while the call ran" if "time_window" in d else ""))
+    else:
+        note = "Found by " + ", ".join(sorted(d))
+    if ambiguous:
+        note += "; other paths have the same words, so the index cannot tell which one the call named"
+    return note
+
+
+def _recycle_verdicts(records: list, stats) -> None:
+    """A file found only in the Recycle Bin: what the action did still holds (the write verdict
+    is kept in verdict_before_recycle), and the deletion to the Recycle Bin is a later change."""
+    for f in records:
+        e = f.extra
+        rv = e.get("recycled") if f.artifact_type == "file_operation" else None
+        if not rv:
+            continue
+        old = e.get("disk_verdict")
+        op = e.get("operation") or "access"
+        e["verdict_before_recycle"] = old
+        v = "deleted" if op == "delete" else "recycled"
+        t = _epoch(rv.get("deleted_utc"))
+        events = [ev for ev in e.get("later_events") or []
+                  if not (t is not None and ev.get("kind") in ("renamed", "moved_in")
+                          and abs((_epoch(ev.get("time_utc")) or 0) - t) <= 2)]
+        if rv.get("deleted_utc"):
+            events.append({"kind": "recycled", "time_utc": rv["deleted_utc"], "by": None,
+                           "source": "Recycle Bin $I"})
+        events.sort(key=lambda ev: ev.get("time_utc") or "")
+        if events:
+            e["later_events"] = events
+        if v != old:
+            e["disk_verdict"] = v
+            if old:
+                stats[f"verdict_{old}"] -= 1
+            stats[f"verdict_{v}"] += 1
+    for k in [k for k, n in stats.items() if k.startswith("verdict_") and n <= 0]:
+        del stats[k]
+
+
 def _change_keys(op: Optional[str]) -> tuple:
     """The file times an operation moves: a permission change only moves ctime."""
     return ("ctime",) if op in PERMISSION_OPS else ("mtime", "crtime")
@@ -669,6 +773,17 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
     for r in records:
         if r.artifact_type == "tool_result" and r.tool_call_id:
             results[(r.app, r.session_id, r.tool_call_id)] = r
+    # Times of records whose time was stored, per session: a call rebuilt from a full-text index
+    # has only an estimated time, so its run is taken to last until the next stored time.
+    known_times = defaultdict(list)
+    for r in records:
+        if r.artifact_type in ("message", "tool_call", "tool_result") and r.session_id \
+                and not _estimated(r):
+            t = _epoch(r.timestamp_utc)
+            if t is not None:
+                known_times[(r.app, r.session_id)].append(t)
+    for v in known_times.values():
+        v.sort()
 
     def window_for(call: Record):
         start = _epoch(call.timestamp_utc)
@@ -678,11 +793,19 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
         end = _epoch(res.timestamp_utc) if res is not None else None
         if end is None and isinstance(call.extra.get("duration_s"), (int, float)):
             end = start + call.extra["duration_s"]
+        note = None
+        if end is None and _estimated(call):
+            known = known_times.get((call.app, call.session_id), [])
+            i = bisect.bisect_right(known, start)
+            sess = sessions.get((call.app, call.session_id))
+            end = known[i] if i < len(known) else _epoch((sess.extra or {}).get("ended_utc") if sess is not None else None)
+            if end is not None and end > start:
+                note = ("the full-text index keeps no times: the run is taken to last until the next "
+                        "message with a stored time")
         if end is None or end < start:
             end = start
-        note = None
         if end - start > MAX_WINDOW_S:
-            end, note = start + MAX_WINDOW_S, f"window capped at {MAX_WINDOW_S} s"
+            end, note = start + MAX_WINDOW_S, "; ".join(filter(None, [note, f"window capped at {MAX_WINDOW_S} s"]))
         return (int(start) - WINDOW_BEFORE_S, int(end) + WINDOW_AFTER_S), note
 
     def context(call: Record):
@@ -727,6 +850,9 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
         if entry.get("size") is not None:
             f.extra["file_size"] = entry["size"]
         f.extra["changed_during_call"] = _in_window(entry, window, f.extra.get("operation"))
+        if entry.get("recycled"):
+            f.extra["recycled"] = dict(entry["recycled"])
+            stats["in_recycle_bin"] += 1
         stats["present"] += 1
 
     calls = {}
@@ -734,6 +860,23 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
         k = _call_key(r) if r.artifact_type == "tool_call" else None
         if k:
             calls[k] = r
+
+    # Calls rebuilt from a full-text index keep only the words of their arguments; those words
+    # are matched against real paths once the file system evidence is loaded.
+    from .apps.hermes_common import FILE_TOOL_OPS
+    linked = {_call_key(f) for f in records if f.artifact_type == "file_operation"}
+    word_calls = {}
+    for k, c in calls.items():
+        name = (c.tool_name or "").lower()
+        if k in linked or not c.record_id or not _words_only(c):
+            continue
+        if not (name in SHELL_TOOLS or name in CODE_TOOLS or any(t in name for t, _ in FILE_TOOL_OPS)):
+            continue
+        w = _ntfs.index_words(c.tool_args)
+        if w:
+            word_calls[c.record_id] = (c, w)
+    word_hits: dict = {}
+    stats["index_word_calls"] = len(word_calls)
 
     def is_shell(call: Record) -> bool:
         name = (call.tool_name or "").lower()
@@ -773,8 +916,17 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
                     cur = p or cur
                 elif p:
                     wanted.add(plat.key(p))
-        ntfs = ntfs_loader(wanted, ranges, plat.is_noise) or None
+        queries = {rid: w for rid, (_c, w) in word_calls.items()}
+        ntfs = (ntfs_loader(wanted, ranges, plat.is_noise, queries) if queries
+                else ntfs_loader(wanted, ranges, plat.is_noise)) or None
         if ntfs is not None:
+            # a file in the Recycle Bin is also known by its original path, marked as recycled
+            for k, rv in ntfs.recycled.items():
+                if k not in ntfs.entries:
+                    entry = dict(rv["entry"], display=rv["original_path"])
+                    entry["recycled"] = {x: rv[x] for x in ("recycle_path", "deleted_utc", "i_file", "recycled_item")}
+                    ntfs.entries[k] = entry
+            word_hits = {q: {ntfs.display.get(k, k) for k in keys} for q, keys in ntfs.word_hits.items()}
             bodyfile, has_bf = ntfs.entries, True
             index = BodyfileIndex(bodyfile)
             index.add_changes((t, k) for k, evs in ntfs.journal.items() for t, reasons in evs
@@ -785,6 +937,28 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
 
     def shown(key: str) -> str:
         return ntfs.display.get(key, key) if ntfs is not None else key
+
+    # Index words on Linux: the bodyfile is already in memory.
+    if posix and index is not None and word_calls:
+        wq = _ntfs.WordQueries({rid: w for rid, (_c, w) in word_calls.items()})
+        for p in index.by_path:
+            for q in wq.match(p):
+                word_hits.setdefault(q, set()).add(p)
+    word_paths = {rid: _widest_matches(word_calls[rid][1], sorted(paths))[:MAX_WORD_MATCHES]
+                  for rid, paths in word_hits.items() if rid in word_calls}
+    # File tools rebuilt from index words: one file record per matched path.
+    for rid, (call, _w) in word_calls.items():
+        name = (call.tool_name or "").lower()
+        if name in SHELL_TOOLS or name in CODE_TOOLS:
+            continue  # handled with the other shell calls below
+        op = next((o for t, o in FILE_TOOL_OPS if t in name), "access")
+        for p, ambiguous in word_paths.get(rid, []):
+            f = _derived_file_record(call, p, op, ["index_words"], f"filecheck|words|{rid}|{plat.key(p)}")
+            if ambiguous:
+                f.extra["ambiguous_words"] = True
+            f.notes = _detection_note(["index_words"], ambiguous)
+            records.append(f)
+            stats["detected_by_index_words"] += 1
 
     # 1 + 3: existing file_operation records (file tools)
     for f in records:
@@ -815,7 +989,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
             continue
         shell_calls.append(call)
         w, _ = window_for(call) if has_bf else (None, None)
-        if w:
+        if w and not _estimated(call):
             for s in range(w[0], w[1] + 1):
                 window_owners[s] += 1
     for call in shell_calls:
@@ -832,6 +1006,10 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
         window, wnote = window_for(call) if has_bf else (None, None)
 
         found: dict = {}  # resolved or raw path -> info
+        for p, ambiguous in word_paths.get(call.record_id, []):
+            info = found.setdefault(plat.key(p), {"raw": p, "ops": [], "detection": set(), "cwd": None})
+            info["detection"].add("index_words")
+            info["ambiguous"] = ambiguous
         cur = cwd
         for raw, op, cd in ops:
             if op == "cd":
@@ -845,7 +1023,8 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
                 info["ops"].append(op)
             info["detection"].add("command")
 
-        if window and index is not None:
+        # an estimated run (index-rebuilt call) is too loose to name files by their times alone
+        if window and index is not None and not _estimated(call):
             hits = {p for p in index.changed_between(*window) if not plat.is_noise(p)}
             # a new directory whose files also changed adds nothing on its own
             ancestors = set()
@@ -870,33 +1049,19 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
 
         shared = bool(window) and max(window_owners.get(s, 0) for s in range(window[0], window[1] + 1)) > 1
         emitted = 0
-        for k, info in sorted(found.items(), key=lambda kv: (0 if "command" in kv[1]["detection"] else 1, kv[0])):
+        prio = lambda d: 0 if "command" in d else 1 if "index_words" in d else 2  # noqa: E731
+        for k, info in sorted(found.items(), key=lambda kv: (prio(kv[1]["detection"]), kv[0])):
             if emitted >= MAX_RECORDS_PER_CALL:
                 stats["omitted_over_cap"] += 1
                 continue
             det = sorted(info["detection"])
-            op = info["ops"][0] if info["ops"] else "changed"
+            op = info["ops"][0] if info["ops"] else ("changed" if "time_window" in det else "access")
             group = info.get("group")
             content = info["raw"]
-            f = Record(app=call.app, artifact_type="file_operation", provenance=call.provenance,
-                       host=call.host, os=call.os, timestamp_utc=call.timestamp_utc,
-                       timestamp_origin=call.timestamp_origin, session_id=call.session_id,
-                       sequence=call.sequence, channel=call.channel, tool_name=call.tool_name,
-                       tool_call_id=call.tool_call_id, content=content,
-                       sqlite_table=call.sqlite_table, sqlite_rowid=call.sqlite_rowid,
-                       source_file=call.source_file, source_original_path=call.source_original_path,
-                       source_sha256=call.source_sha256)
-            f.extra = {"path": content, "operation": op, "operations": info["ops"], "detection": det,
-                       "confidence": "strong" if len(det) == 2 else "candidate",
-                       "locator": f"filecheck|{call.tool_call_id or call.record_id}|{k}"}
-            if not call.tool_call_id:
-                f.extra["call_record_id"] = call.record_id
-            # The check runs after attribution: the file record carries its call's attribution,
-            # as attribution does for the file records parsed from file tools.
-            for name in ATTRIBUTION_FIELDS:
-                setattr(f, name, getattr(call, name))
-            if call.record_id:
-                f.corroborated_by.append(call.record_id)
+            f = _derived_file_record(call, content, op, det, f"filecheck|{call.tool_call_id or call.record_id}|{k}")
+            f.extra["operations"] = info["ops"]
+            if info.get("ambiguous"):
+                f.extra["ambiguous_words"] = True
             if wnote:
                 f.extra["window_note"] = wnote
             if shared and "time_window" in det:
@@ -910,10 +1075,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
                 stats["present"] += 1
             else:
                 annotate(f, info["raw"], home, info["cwd"], window)
-            f.notes = ("Found by both parsing the command and the files changed while it ran" if len(det) == 2
-                       else "Parsed from the command; not confirmed by file times" if det == ["command"]
-                       else "Changed on disk while this call ran; the command does not name it, so another "
-                            "process may have changed it")
+            f.notes = _detection_note(det, info.get("ambiguous"))
             new.append(f)
             emitted += 1
             for d in det:
@@ -925,6 +1087,7 @@ def check_files(records: list, bodyfile: Optional[dict], os_name: Optional[str],
     _verdicts(records, calls, window_for, index, stats, plat)
     if ntfs is not None:
         _journal_verdicts(records, calls, window_for, ntfs, plat, stats)
+        _recycle_verdicts(records, stats)
     return dict(stats)
 
 

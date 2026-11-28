@@ -46,10 +46,20 @@ function renderTranscript(main, s) {
   if (target) o.q = "";
   const toolbar = h("div", { class: "card sessions-tools" });
   const search = h("input", { class: "input", type: "search", placeholder: "Find in this session", value: o.q, "aria-label": "Find in this session" });
+  // how many records each option acts on; an option with none is disabled and says so
+  const idx = state.cur.idx;
+  const live = s.items.filter(r => o.replays || !isReplay(r));
+  const counts = {
+    thinking: live.filter(r => r.artifact_type === "message" && thinkingOf(r)).length,
+    outputs: live.filter(r => r.artifact_type === "tool_call" && r.tool_call_id && idx.results.get(key(r.session_id, r.tool_call_id))).length,
+    logs: live.filter(r => !["message", "tool_call", "tool_result", "file_operation"].includes(r.artifact_type)).length,
+  };
   const opt = (k, label) => {
-    const cb = h("input", { type: "checkbox", checked: o[k] || null });
+    const n = counts[k];
+    const cb = h("input", { type: "checkbox", checked: (n && o[k]) || null, disabled: n === 0 || null });
     cb.addEventListener("change", () => { o[k] = cb.checked; draw(); });
-    return h("label", { class: "check" }, cb, label);
+    return h("label", { class: "check" + (n === 0 ? " disabled" : ""), title: n === 0 ? `No ${label.toLowerCase().replace(/^(expand|show) /, "")} in this session` : null },
+      cb, n === 0 ? `${label} (none in this session)` : `${label} (${fmtN(n)})`);
   };
   toolbar.append(search, opt("thinking", "Expand thinking"), opt("outputs", "Expand outputs"), opt("logs", "Show log and system events"),
     s.replays ? opt("replays", `Show ${fmtN(s.replays)} compaction copies`) : "",

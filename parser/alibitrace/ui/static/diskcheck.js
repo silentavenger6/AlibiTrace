@@ -14,19 +14,33 @@ const DISK_VERDICT = {
   still_present: ["!", "Still on disk after delete", "warn"],
   missing:       ["✗", "Missing at collection", "danger"],
   deleted:       ["✓", "Deleted, consistent with this action", "neutral"],
+  recycled:      ["♻", "In the Recycle Bin", "warn"],
   not_checked:   ["?", "Not checked", "neutral"],
 };
-const DISK_PANEL = new Set(["changed_later", "not_changed", "still_present"]);
+const DISK_PANEL = new Set(["changed_later", "not_changed", "still_present", "recycled"]);
+const READ_LIKE = new Set(["read", "list", "search", "access"]);
 const DETECTION = {
   command: ["from command", "Parsed from the command or code the agent ran; not confirmed by file times"],
   time_window: ["changed while it ran", "The bodyfile shows this created or modified between the call and its result. The command does not name it, so another process may have changed it"],
+  index_words: ["from index words", "This call was rebuilt from the full-text search index, which keeps only the words of its arguments. The path was found by matching those words against the paths on disk"],
 };
 function detectionBadge(f) {
   const d = f.extra?.detection || [];
   if (d.includes("command") && d.includes("time_window"))
     return h("span", { class: "badge tiny-badge", title: "Named in the command and changed on disk while it ran" }, "command + disk");
-  const one = DETECTION[d[0]];
-  return one ? h("span", { class: "badge tiny-badge", title: one[1] }, one[0]) : null;
+  const one = DETECTION[d.includes("index_words") ? "index_words" : d[0]];
+  const amb = f.extra?.ambiguous_words ? h("span", { class: "badge warn tiny-badge", title: "Other paths have the same words: the index cannot tell which one the call named" }, "ambiguous") : null;
+  return one ? h("span", null, h("span", { class: "badge tiny-badge", title: one[1] }, one[0]), amb ? " " : null, amb) : null;
+}
+/* Where a file in the Recycle Bin is now, and when it was deleted (from its $I file). */
+function recycleLine(f) {
+  const rv = f.extra?.recycled;
+  if (!rv) return [];
+  const folder = rv.recycled_item && rv.recycled_item.toLowerCase() !== String(f.extra.resolved_path || f.content || "").toLowerCase()
+    ? ` with its folder ${rv.recycled_item}` : "";
+  return [h("div", { class: "dc-event" }, h("span", { class: "badge tiny-badge", title: `Original path and deletion time from ${rv.i_file || "the $I file"}` }, "$I"),
+    ` Deleted to the Recycle Bin${folder}${rv.deleted_utc ? ` at ${fmtTs(rv.deleted_utc)}` : ""}; now at `,
+    h("span", { class: "mono" }, rv.recycle_path))];
 }
 function diskVerdict(f) {
   const e = f.extra || {};
@@ -77,7 +91,14 @@ function laterEventLines(f, wrote) {
       h("span", { class: "faint" }, ` (${timeNear(ev.time_utc, wrote)})`));
   }).concat(f.extra?.later_events_more ? [h("div", { class: "dc-event faint" }, `… and ${fmtN(f.extra.later_events_more)} more change${f.extra.later_events_more === 1 ? "" : "s"} in the journal`)] : []);
 }
-const LATER_VERB = { replaced: "Replaced", modified: "Modified", deleted: "Deleted", renamed: "Renamed or moved away", moved_in: "Overwritten by a renamed file" };
+const LATER_VERB = { replaced: "Replaced", modified: "Modified", deleted: "Deleted", renamed: "Renamed or moved away", moved_in: "Overwritten by a renamed file", recycled: "Deleted to the Recycle Bin" };
+/* What the action itself did, for a file now in the Recycle Bin (the verdict before the deletion). */
+const BEFORE_RECYCLE = {
+  confirmed: "Written during this action, then deleted to the Recycle Bin.",
+  changed_later: "On disk after this action, changed again later, then deleted to the Recycle Bin.",
+  not_changed: "Not changed by this action on disk; later deleted to the Recycle Bin.",
+  exists: "Present after this action; later deleted to the Recycle Bin.",
+};
 
 /* Windows only: what the NTFS change journal ($J) and $MFT add to the check. */
 function journalLine(f) {
@@ -132,7 +153,10 @@ function diskPanel(f, showPath) {
     ...(perms ? [h("div", { class: "k" }, "Metadata changed"), cell(timeNear(wrote, wrote)), cell(timeNear(ft.ctime, wrote), ft.ctime && !inWindow(ft.ctime))] : []),
     ...(del ? [h("div", { class: "k" }, "Deleted"), cell(timeNear(wrote, wrote)), cell("still on disk", true)] : []));
   let foot;
-  if (v === "changed_later") {
+  if (v === "recycled") {
+    foot = [h("div", null, BEFORE_RECYCLE[e.verdict_before_recycle] || "Deleted to the Recycle Bin after this action."),
+      ...laterEventLines(f, wrote), ...recycleLine(f)];
+  } else if (v === "changed_later") {
     foot = laterEventLines(f, wrote);
     if (!foot.length) foot = ["Changed after this action."];
   } else if (v === "not_changed") {
@@ -161,7 +185,9 @@ function diskRow(f, showPath, link) {
   } else if (v === "exists") detail = e.no_file_times ? `${bytes(e.file_size)} · no file times on disk, so this action cannot be confirmed`
     : `${bytes(e.file_size)} · last modified ${e.file_times?.mtime ? fmtTs(e.file_times.mtime) : "unknown"}`;
   else if (v === "missing") detail = e.mft_deleted_entry ? "deleted: the $MFT still holds its entry" : "deleted, moved or never written";
-  else if (v === "deleted") detail = "not on disk at collection";
+  else if (v === "deleted") detail = e.recycled ? "deleted to the Recycle Bin" : "not on disk at collection";
+  else if (v === "recycled") detail = `${e.file_size != null ? bytes(e.file_size) + " · " : ""}still in the Recycle Bin`;
+  if (e.recycled) extra = h("div", { class: "dc-later" }, recycleLine(f));
   else if (v === "not_checked") detail = e.on_disk_reason || "";
   else if (v === "group") {
     const sample = e.group_sample || [];
@@ -181,10 +207,12 @@ function diskRow(f, showPath, link) {
 function diskChecks(ops, link) {
   if (!ops?.length) return null;
   const solo = ops.length === 1 && (ops[0].extra?.detection || ["tool_arguments"]).join() === "tool_arguments";
-  const order = { changed_later: 0, not_changed: 0, still_present: 0, missing: 1, confirmed: 2, group: 3, exists: 4, deleted: 5, not_checked: 6 };
+  const order = { changed_later: 0, not_changed: 0, still_present: 0, recycled: 0, missing: 1, confirmed: 2, group: 3, exists: 4, deleted: 5, not_checked: 6 };
   const sorted = [...ops].sort((a, b) => (order[diskVerdict(a)] ?? 9) - (order[diskVerdict(b)] ?? 9));
-  const panels = sorted.filter(f => DISK_PANEL.has(diskVerdict(f))).map(f => diskPanel(f, !solo));
-  const rows = sorted.filter(f => !DISK_PANEL.has(diskVerdict(f))).map(f => diskRow(f, !solo, link));
+  /* a file the action only read or listed gets a row: the panel compares what it wrote */
+  const isPanel = f => DISK_PANEL.has(diskVerdict(f)) && !(diskVerdict(f) === "recycled" && READ_LIKE.has(f.extra?.operation || "access"));
+  const panels = sorted.filter(isPanel).map(f => diskPanel(f, !solo));
+  const rows = sorted.filter(f => !isPanel(f)).map(f => diskRow(f, !solo, link));
   return h("div", { class: "dc-wrap" }, ...panels, rows.length ? h("div", { class: "dc-rows" }, ...rows) : null);
 }
 

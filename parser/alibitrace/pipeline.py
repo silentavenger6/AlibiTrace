@@ -111,8 +111,17 @@ def _ntfs_loader(ctx, source, out_dir: str, fs_evidence: list):
     drives = sorted(getattr(source, "drives", {}) or {})
     default_drive = drives[0] if len(drives) == 1 else None
 
-    def load(wanted, ranges, is_noise):
-        ev = ntfs.load(csvs, wanted, ntfs.Spans(ranges), is_noise, default_drive)
+    def load(wanted, ranges, is_noise, word_queries=None):
+        raw_mfts = {}
+        root = str(getattr(source, "root", "") or "")
+        if root and os.path.isdir(root):
+            from .kape_modules import find_raw
+            for p in find_raw(root)["mft"]:
+                d = ntfs.drive_of_source(p)
+                if d:
+                    raw_mfts.setdefault(d, p)
+        ev = ntfs.load(csvs, wanted, ntfs.Spans(ranges), is_noise, default_drive,
+                       word_queries=word_queries, raw_mfts=raw_mfts)
         summary = ev.summary()
         summary["sources"] = [{"path": p, "kind": kind, "sha256": _sha256_file(p), "size": os.path.getsize(p)}
                               for kind in ("mft", "usn") for p in csvs[kind]]
