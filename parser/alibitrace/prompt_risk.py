@@ -219,7 +219,7 @@ def classify(text: str, context=()) -> dict:
     model = load_model()
     if model is None:
         raise FileNotFoundError(f"the prompt classifier is not available: it needs {TRANSFORMER_DIR} (not in git; "
-                                f"see parser/training/README.md) and `pip install -e .[ml]` (or parser/run_ui.ps1)")
+                                f"see parser/training/TRAINING_README.md) and `pip install -e .[ml]` (or parser/run_ui.ps1)")
     return model.predict(text, context=context)
 
 

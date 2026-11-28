@@ -6,7 +6,7 @@ const PARSE_STAGES = {
   extract: ["Unpack", "Unpacking the evidence", ["Snipping the evidence tape…", "Emptying the evidence bag, carefully…"]],
   open: ["Open", "Opening the collection", ["Dusting off the case folder…", "Asking the machine what time zone it lives in…"]],
   kape: ["KAPE", "Running KAPE modules", ["Reading the file system's diary…", "KAPE is on the job. This is the long stretch, time for a coffee ☕", "Asking Prefetch who ran what…"]],
-  read: ["Read", "Reading chats, databases and logs", ["Eavesdropping on old conversations (legally)…", "Interviewing every SQLite page…", "“Delete” is such a strong word…"]],
+  read: ["Read", "Reading chats, databases and logs", ["Eavesdropping on old chats (legally)…", "Interviewing every SQLite page…", "“Delete” is such a strong word…"]],
   carve: ["Carve", "Carving swap and unallocated space", ["Digging through the digital sofa cushions…", "One computer's trash is a detective's treasure…"]],
   link: ["Link", "Working out who asked for what", ["Pinning red string to the corkboard…", "Did the user ask for that, or did the agent improvise?"]],
   files: ["Files", "Checking file claims against the disk", ["The agent says it wrote a file. Let's check that alibi…", "Cross-examining the file system…"]],

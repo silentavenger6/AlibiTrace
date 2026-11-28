@@ -290,7 +290,7 @@ class UiServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"AlibiTrace", body)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
-        for name in ("core.js", "render.js", "shell.js", "overview.js", "conversations.js", "drawer.js", "progressview.js", "main.js",
+        for name in ("core.js", "render.js", "shell.js", "overview.js", "sessions.js", "drawer.js", "progressview.js", "main.js",
                      "app.css"):
             status, _, _ = self.request("GET", f"/static/{name}")
             self.assertEqual(status, 200, name)

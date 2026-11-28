@@ -2,7 +2,7 @@
 
 Windows/KAPE integration is now available through `inputs/kape.py`. Windows-only
 definitions, tests, build scripts and validation status are in
-`../Windows Solution/README.md`. The shared record schema remains version 1.0.
+`../Windows Solution/WINDOWS_README.md`. The shared record schema remains version 1.0.
 Windows uses a conservative attribution policy: native call/result IDs are
 linked, while preceding prompts remain labelled candidates. Linux retains its
 existing engine described below. VM/KAPE acquisition validation is pending.
@@ -57,7 +57,7 @@ The server listens on 127.0.0.1 only, makes no outside requests (no CDNs or web 
 | `alibitrace/carve/carver.py` | Swap and unallocated carving: log lines, history blocks, chat and tool-call JSON, `messages` rows. |
 | `alibitrace/attribution.py` | Run reconstruction and instruction matching (works on records only, for any OS or app). |
 | `alibitrace/report.py` | Writes `README.md` into every output folder: what the run found and how to read the records. |
-| `alibitrace/prompt_risk.py`, `prompt_risk_transformer/` | Malicious-prompt classifier: a fine-tuned DeBERTa transformer that scores each user prompt, with its previous prompts, for intent a guarded assistant would refuse (`alibitrace classify "text"` to try it). It needs its folder (not in git, 370 MB) and `pip install -e .[ml]` (or `run_ui.ps1`); without them prompts are not scored. Training, data sources and accuracy: [training/README.md](training/README.md). |
+| `alibitrace/prompt_risk.py`, `prompt_risk_transformer/` | Malicious-prompt classifier: a fine-tuned DeBERTa transformer that scores each user prompt, with its previous prompts, for intent a guarded assistant would refuse (`alibitrace classify "text"` to try it). It needs its folder (not in git, 370 MB) and `pip install -e .[ml]` (or `run_ui.ps1`); without them prompts are not scored. Training, data sources and accuracy: [training/TRAINING_README.md](training/TRAINING_README.md). |
 | `alibitrace/ui/` | The web interface: `server.py` (cases, uploads, background parsing, API) and `static/` (the page, standard library and plain JavaScript only). |
 | `tests/` | Synthetic evidence built on the real Hermes schema (`fixtures/hermes_state_schema_v31.sql`, DDL only). |
 

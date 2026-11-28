@@ -230,7 +230,7 @@ function renderExecution(body) {
     byProg.get(k).push(r);
   }
   body.append(h("div", { class: "section" }, h("div", { class: "section-title" }, h("h2", null, "Agent activity with no surviving chat"),
-    h("span", { class: "muted" }, "the agent's own programs ran, but no conversation from that time is left")),
+    h("span", { class: "muted" }, "the agent's own programs ran, but no session from that time is left")),
     h("div", { class: "card card-pad" }, byProg.size ? h("div", { class: "dc-rows" }, [...byProg.values()].map(list => {
       const e = list[0].extra;
       list.sort((a, b) => (a.timestamp_utc || "").localeCompare(b.timestamp_utc || ""));

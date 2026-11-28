@@ -4,7 +4,8 @@
 // ---------------------------------------------------------------- routing
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  if (parts[0] === "case" && parts[1]) return { view: "case", id: parts[1], tab: parts[2] || "overview", sub: parts[3] || null };
+  // the Sessions tab was called Conversations: links saved before the rename still open it
+  if (parts[0] === "case" && parts[1]) return { view: "case", id: parts[1], tab: parts[2] === "conversations" ? "sessions" : parts[2] || "overview", sub: parts[3] || null };
   return { view: "home" };
 }
 const caseHash = (id, tab, sub) => `#/case/${encodeURIComponent(id)}/${tab}${sub ? "/" + encodeURIComponent(sub) : ""}`;
@@ -57,7 +58,7 @@ async function renderHome(app) {
     h("div", { class: "home-intro" },
       h("div", null,
         h("h1", null, "Cases"),
-        h("p", null, "Upload a UAC collection from the machine that ran the agent. AlibiTrace parses it here, recovers deleted conversation data, and shows every prompt, thought, action and output in order.")),
+        h("p", null, "Upload a UAC collection from the machine that ran the agent. AlibiTrace parses it here, recovers deleted session data, and shows every prompt, thought, action and output in order.")),
     ),
     uploadPanel(),
     h("div", { class: "section" }, casesTable()),
@@ -204,8 +205,8 @@ function uploadPanel() {
 async function loadCase(id) {
   if (state.cur?.id !== id) {
     state.ov = null;
-    state.conv.q = "";
-    state.conv.listTop = 0;
+    state.sess.q = "";
+    state.sess.listTop = 0;
   }
   const data = await getJSON(`/api/cases/${encodeURIComponent(id)}`);
   const cur = state.cur && state.cur.id === id ? state.cur : { id };
@@ -256,7 +257,7 @@ async function renderCase(app, r) {
         h("button", { type: "button", "aria-pressed": String(state.utc), onclick: () => { state.utc = true; render(); } }, "UTC"))));
   const tabs = [
     ["overview", "Overview", null],
-    ["conversations", "Conversations", idx.sessionList.length],
+    ["sessions", "Sessions", idx.sessionList.length],
   ];
   if (sm.execution) tabs.push(["execution", "Execution", cur.records.filter(x => x.artifact_type === "execution" && x.app === "windows").length]);
   else if (sm.linux_logs && !sm.linux_logs.error) tabs.push(["execution", "Execution (Linux logs)", cur.records.filter(x => x.app === "linux").length]);
@@ -271,7 +272,7 @@ async function renderCase(app, r) {
     if (linked?._finalId) linked = idx.byId.get(linked._finalId);   // an earlier saved copy: open its final message
     if (linked && idx.sessions.has(linked.session_id) && idx.sessionList.includes(idx.sessions.get(linked.session_id))) {
       state.pendingScroll = linked.record_id;
-      r = { ...r, tab: "conversations", sub: linked.session_id };
+      r = { ...r, tab: "sessions", sub: linked.session_id };
     } else {
       r = { ...r, tab: "overview" };   // not part of a listed session: show its details over the overview
       if (!linked) toast("That record is not in this case");
@@ -283,16 +284,16 @@ async function renderCase(app, r) {
   page.append(body);
   // read the scroll positions before the old page is replaced
   const oldList = $(".session-list", app), y = window.scrollY;
-  if (oldList) state.conv.listTop = oldList.scrollTop;
+  if (oldList) state.sess.listTop = oldList.scrollTop;
   app.replaceChildren(page);
   if (linked) requestAnimationFrame(() => openDrawer(linked));
-  if (r.tab === "conversations") {
+  if (r.tab === "sessions") {
     page.classList.add("wide");
-    renderConversations(body, r.sub);
+    renderSessions(body, r.sub);
     restoreSessionList(body);
     // switching sessions: start the new one at its top, without moving the session list on screen
-    const conv = $(".conv", body);
-    if (oldList && conv) return Math.max(0, Math.min(y, conv.getBoundingClientRect().top + window.scrollY - 68));
+    const view = $(".sessions-view", body);
+    if (oldList && view) return Math.max(0, Math.min(y, view.getBoundingClientRect().top + window.scrollY - 68));
   } else if (r.tab === "execution") renderExecution(body);
   else renderOverview(body);
 }

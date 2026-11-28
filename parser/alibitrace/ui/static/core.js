@@ -91,7 +91,7 @@ const state = {
   cur: null,            // {id, case, summary, records, idx}
   utc: false,
   poll: null,
-  conv: { logs: false, thinking: false, outputs: false, q: "" },
+  sess: { logs: false, thinking: false, outputs: false, q: "" },
   ov: null,             // overview: {id, hidden apps, selected burst, metric click positions}
   pendingScroll: null,
   drawerStack: [],

@@ -2,7 +2,7 @@
 
 Do you have what it takes to be an alibi?! Never fear, we will trace down every single artifact that's produced by an LLM. We will expose them to the world. We will show them that humans are superior. We are AlibiTrace.
 
-AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw, LM Studio), recovers deleted data, and shows each conversation in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
+AlibiTrace answers one question: **what did the user use their local LLM for?** It collects the artifacts left by local LLM apps (Ollama, Hermes Agent, OpenClaw, LM Studio), recovers deleted data, and shows each session in a local web UI: what the user asked, the model's reasoning, its replies and the actions it took (for example writing a file).
 
 | Part | What it is | Where it lives |
 |---|---|---|
@@ -74,7 +74,7 @@ Want to see the UI without generating any evidence? Skip to step 5 and use [samp
    virtual environment, `.venv` at the repo root (built on Python 3.10-3.13, since onnxruntime has no build for
    newer versions yet), not in your global Python. After the first run, `alibitrace ui` also works in a shell where
    `.venv\Scripts\Activate.ps1` is active. It needs the model folder `parser\alibitrace\prompt_risk_transformer\`
-   (not in git, see [parser/training/README.md](parser/training/README.md)). Without it, cases parse as usual but
+   (not in git, see [parser/training/TRAINING_README.md](parser/training/TRAINING_README.md)). Without it, cases parse as usual but
    prompts are not scored.
 
    ![Starting the UI](docs/images/image-2.png)
@@ -174,7 +174,7 @@ cd <kit>/uac && sudo ./uac -p alibitrace <kit>/evidence
 
 The result is `<kit>/evidence/uac-<host>-linux-<time>.tar.gz`.
 
-**Powered-off system or VM image.** This makes no change to the target. Mount the image read-only on the workstation and parse the mount point directly. For the full `qemu-img`, `losetup`, `mount -o ro,noload` and `blkls` procedure, see [Linux Solution/README.md §1b](Linux%20Solution/README.md).
+**Powered-off system or VM image.** This makes no change to the target. Mount the image read-only on the workstation and parse the mount point directly. For the full `qemu-img`, `losetup`, `mount -o ro,noload` and `blkls` procedure, see [Linux Solution/LINUX_README.md §1b](Linux%20Solution/LINUX_README.md).
 
 ---
 
@@ -241,7 +241,7 @@ This opens `http://127.0.0.1:8765`. Click **Upload collection** and choose eithe
 - the UAC archive (`uac-*.tar.gz`, `.tgz` or `.tar`), or
 - a `.zip` of the KAPE collection. The drive folders (`C\`, `D\` …) must be at the top level of the zip.
 
-Each upload becomes a case. The evidence is stored unchanged with its SHA-256 and parsed in the background, after which you can browse **Overview**, **Conversations**, **Actions** and **Timeline**.
+Each upload becomes a case. The evidence is stored unchanged with its SHA-256 and parsed in the background, after which you can browse **Overview**, **Sessions** and, when execution evidence was collected, **Execution**.
 
 | Option | Default |
 |---|---|

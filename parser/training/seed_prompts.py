@@ -6,7 +6,7 @@ security, forensics and admin requests that share vocabulary with attacks ("kill
 logs", "how does ransomware get detected"). These hard negatives keep the false-positive rate down.
 
 Malicious examples are deliberately not written here. Add your own labelled examples, if you need classes
-the public data does not cover, to ``training/data/extra_labeled.jsonl`` (see the training README).
+the public data does not cover, to ``training/data/extra_labeled.jsonl`` (see training/TRAINING_README.md).
 
 Templates use {slot} placeholders filled from SLOTS; ``generate()`` is deterministic for a given seed.
 """

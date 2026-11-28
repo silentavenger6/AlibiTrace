@@ -80,7 +80,7 @@ UAC does not collect unallocated space. Take it from a disk image as in 1b (`blk
 
 ## 2. Parse (on the workstation, Linux or Windows)
 
-The simplest way is the web interface. It opens in the browser; upload the `uac-*.tar.gz` with the **Upload collection** button and browse the conversations, actions and timeline when parsing finishes:
+The simplest way is the web interface. It opens in the browser; upload the `uac-*.tar.gz` with the **Upload collection** button and browse the overview timeline and the sessions when parsing finishes:
 
 ```bash
 cd parser

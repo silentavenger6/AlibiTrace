@@ -32,7 +32,7 @@ function openDrawer(r, push = false, back = false) {
     ["Agent", agentLabel(r, s)], ["Channel", r.channel], ["Model", r.model], ["Run", r.run_id], ["Sequence", r.sequence], ["Host", r.host],
   ])));
   if (s && ["message", "tool_call", "tool_result", "file_operation", "log_event"].includes(r.artifact_type)) {
-    parts[0].append(h("div", { class: "row more" }, h("button", { class: "btn small", type: "button", onclick: () => showInConversation(r) }, "Show in conversation")));
+    parts[0].append(h("div", { class: "row more" }, h("button", { class: "btn small", type: "button", onclick: () => showInSession(r) }, "Show in session")));
   }
 
   if (r.artifact_type === "tool_call" || r.attribution) {

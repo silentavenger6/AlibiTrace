@@ -243,8 +243,8 @@ function collapseVersions(records) {
 // Did the text change between saved copies (a replay is worth showing), or are they the same text kept twice?
 const growsOverVersions = r => (r._versions || []).some(v => (v.content || "") !== (r.content || "") || thinkingOf(v) !== thinkingOf(r));
 
-// LM Studio re-inserts copies of earlier messages when it compacts a long conversation. They are kept
-// as evidence but hidden by default and left out of counts, so the conversation is not shown twice.
+// LM Studio re-inserts copies of earlier messages when it compacts a long chat. They are kept
+// as evidence but hidden by default and left out of counts, so the chat is not shown twice.
 const isReplay = r => !!r?.extra?.compaction_replay;
 
 function buildIndex(records) {

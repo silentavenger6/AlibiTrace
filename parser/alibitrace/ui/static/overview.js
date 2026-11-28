@@ -1,5 +1,5 @@
 "use strict";
-/* AlibiTrace UI / Overview tab: case details, key metrics, and the activity timeline beside its conversation.
+/* AlibiTrace UI / Overview tab: case details, key metrics, and the activity timeline beside its chat.
    Loaded as a classic script; shares globals with the other files (see index.html for order).
 
    Everything here is counted from the parser's output (records.jsonl, summary.json, evidence_manifest.json):
@@ -15,7 +15,7 @@ function ovH(tag, attrs, ...kids) {
   return el;
 }
 const OV_GAP = 30 * 60e3;                 // a pause longer than this starts a new burst of activity
-const OV_SEP = 5 * 60e3;                  // a pause longer than this is marked inside a conversation
+const OV_SEP = 5 * 60e3;                  // a pause longer than this is marked inside a chat
 const OV_APP_COLOR = { hermes: "var(--app-hermes)", openclaw: "var(--app-openclaw)", ollama: "var(--app-ollama)", lmstudio: "var(--app-lmstudio)" };
 const ovColor = a => OV_APP_COLOR[a] || "var(--accent)";
 const ovChip = a => ovH("span", { class: "ov-appchip", style: `--c:${ovColor(a)}` }, appName(a));
@@ -234,7 +234,7 @@ function ovMissing(cur) {
 
 function ovMetrics(cur, bursts, tl, details) {
   const sm = cur.summary || {}, pr = sm.prompt_risk;
-  // a clickable card opens a review of its items: Prev / Next live in the conversation header (ovTimeline), not on the card
+  // a clickable card opens a review of its items: Prev / Next live in the chat header (ovTimeline), not on the card
   const review = spec => () => { if (tl.review) tl.review(spec); };
   const card = ({ v, unit, label, sub, col, tip, onclick }) => {
     const subEl = ovH("div", { class: "ov-ms" }, sub);
@@ -372,15 +372,24 @@ function ovDetailColumns(cur, tl) {
   // models: compact chips
   const ms = [...(sm.models || [])].filter(m => m.used_by?.records).sort((a, b) => (b.used_by.records || 0) - (a.used_by.records || 0));
   const mbox = ovH("div", { class: "ov-models" });
+  // a renamed copy: its tag shows the original model name on hover or focus ("likely" when only timing ties them)
+  const origTag = m => {
+    if (!m.custom) return null;
+    if (!m.base_model) return ovH("span", { class: "badge rec tiny-badge" }, "renamed");
+    return ovH("span", { class: "badge rec tiny-badge ov-morig" },
+      ovH("span", { class: "ov-morig-idle" }, "renamed"),
+      ovH("span", { class: "ov-morig-hover" }, `${m.basis === "time" ? "likely " : ""}${m.base_model}`));
+  };
   const drawModels = all => mbox.replaceChildren(...(all ? ms : ms.slice(0, 5)).map(m => ovH("span", {
-      class: `ov-mchip${m.custom ? " custom" : ""}`,
-      title: [m.identified_as ? `Actually ${m.identified_as}` : "not identified", m.custom && m.base_model ? `renamed copy of ${m.base_model}` : null,
+      class: `ov-mchip${m.custom ? " custom" : ""}`, tabindex: m.custom && m.base_model ? "0" : null,
+      title: [m.identified_as ? `Actually ${m.identified_as}` : "not identified",
+        m.custom && m.base_model ? `renamed copy of ${m.base_model}${m.basis === "time" ? " (inferred by timing, not proven)" : ""}` : null,
         m.parameters ? `${m.parameters} parameters` : null, `${fmtN(m.used_by.sessions)} sessions · ${(m.used_by.apps || []).map(appName).join(", ")}`].filter(Boolean).join("\n") },
-      m.display_name || m.name, ovH("b", null, fmtN(m.used_by.sessions)), m.custom ? ovH("span", { class: "badge rec tiny-badge" }, "renamed") : null)),
+      m.display_name || m.name, ovH("b", null, fmtN(m.used_by.sessions)), origTag(m))),
     ms.length > 5 ? ovH("button", { class: "linkish ov-small", type: "button", onclick: () => drawModels(!all) }, all ? "fewer" : `+${ms.length - 5} more`) : null);
   drawModels(false);
   const models = col("Models", ms.length ? mbox : ovH("div", { class: "faint" }, "No model names were found."),
-    ovH("div", { class: "faint ov-small" }, "Hover a model for what it really is. Red outline: a renamed copy of another model."));
+    ovH("div", { class: "faint ov-small" }, "Hover a model for what it really is. Red outline: a renamed copy; hover it for the original name."));
 
   // evidence collected, from the manifest
   const evBox = ovH("div", null, ovH("div", { class: "faint" }, "Loading…"));
@@ -472,7 +481,7 @@ function ovCollected(cur, man) {
   });
   const hashed = (man.files || []).filter(f => f.sha256).length;
   rows.push(ovH("div", { class: "faint ov-small ov-coll-foot" }, `${fmtN(hashed)} source files hashed (SHA-256) · ${fmtN(cur.idx.sessionList.length)} sessions `,
-    ovH("a", { href: caseHash(cur.id, "conversations") }, "→ Conversations")));
+    ovH("a", { href: caseHash(cur.id, "sessions") }, "→ Sessions")));
   return rows;
 }
 
@@ -502,7 +511,7 @@ function ovLimits(cur) {
   return out.length ? out : [["Parser", "no warnings"]];
 }
 
-// ---------------------------------------------------------------- timeline: cards on the left, the conversation on the right
+// ---------------------------------------------------------------- timeline: cards on the left, the chat on the right
 function ovTimeline(cur, bursts) {
   const o = state.ov;
   const appsHere = [...new Set(bursts.map(b => b.app))];
@@ -548,7 +557,7 @@ function ovTimeline(cur, bursts) {
     rail.scrollTop = keep;
   }
 
-  // the review a metric card opened: Prev / Next in the conversation header, so the analyst never scrolls back to the card
+  // the review a metric card opened: Prev / Next in the chat header, so the analyst never scrolls back to the card
   let nav = null;
   function navBar(active) {
     const n = nav.list.length, x = nav.list[nav.i];
@@ -696,7 +705,7 @@ function ovPanel(cur, anchor, active, onPick) {
       b.models.length ? ovH("span", { class: "faint" }, `· ${b.models.slice(0, 2).join(", ")}${b.models.length > 2 ? ` +${b.models.length - 2}` : ""}`) : null,
       ovFlags(b)),
     sessions.length ? ovH("div", { class: "ov-sessions" }, `${fmtN(sessions.length)} session${sessions.length === 1 ? "" : "s"}: `,
-      sessions.slice(0, 6).map((s, i) => [i ? " · " : "", ovH("a", { href: caseHash(cur.id, "conversations", s.sid), title: "Open the full session in Conversations" }, clip(sessionTitle(s), 50))]),
+      sessions.slice(0, 6).map((s, i) => [i ? " · " : "", ovH("a", { href: caseHash(cur.id, "sessions", s.sid), title: "Open the full session in Sessions" }, clip(sessionTitle(s), 50))]),
       sessions.length > 6 ? ` · +${fmtN(sessions.length - 6)} more` : null) : null,
     rel.length ? ovH("div", { class: "ov-apptabs", role: "tablist" }, group.map(g => {
       const conc = g !== anchor && g.start <= anchor.end && anchor.start <= g.end;

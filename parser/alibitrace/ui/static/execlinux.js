@@ -46,7 +46,7 @@ const lxBytes = v => v == null ? lxNull(v) : fmtBytes(v);
 const lxEpoch = v => v ? fmtTs(new Date(v * 1000).toISOString()) : "unknown";
 const plural = (n, word, many) => `${fmtN(n)} ${n === 1 ? word : (many || word + "s")}`;
 
-/* Under a tool call (conversations, actions, drawer). */
+/* Under a tool call (sessions, actions, drawer). */
 function linuxExecChecks(call, info) {
   const recs = (execIndex().get(call.record_id) || []).slice().sort((a, b) => (a.timestamp_utc || "").localeCompare(b.timestamp_utc || ""));
   const rows = [h("div", { class: "dc-row" }, lxPill(LX_CALL, info.status), lxStrength(info.strength), lxClaim(info.claim, info.claim_means),

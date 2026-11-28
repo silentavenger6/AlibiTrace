@@ -1,8 +1,8 @@
 "use strict";
-/* AlibiTrace UI / Conversations tab. Loaded as a classic script; shares globals with the other files (see index.html for order). */
+/* AlibiTrace UI / Sessions tab. Loaded as a classic script; shares globals with the other files (see index.html for order). */
 
-// ---------------------------------------------------------------- conversations
-function renderConversations(body, sid) {
+// ---------------------------------------------------------------- sessions
+function renderSessions(body, sid) {
   const idx = state.cur.idx;
   if (!idx.sessionList.length) {
     body.append(h("div", { class: "card empty" }, "No agent sessions were found in this collection."));
@@ -12,7 +12,7 @@ function renderConversations(body, sid) {
   const list = h("nav", { class: "card session-list", "aria-label": "Sessions" }, idx.sessionList.map(s =>
     h("button", {
       class: "session-item", type: "button", "aria-current": String(s === sess),
-      onclick: () => { location.hash = caseHash(state.cur.id, "conversations", s.sid); },
+      onclick: () => { location.hash = caseHash(state.cur.id, "sessions", s.sid); },
     },
       h("div", { class: "t" }, sessionTitleEl(s, "span")),
       h("div", { class: "s" },
@@ -23,7 +23,7 @@ function renderConversations(body, sid) {
         s.rec?.extra?.session_kind === "sub-session" ? badge("outline", "sub-session") : null,
         s.notIntact ? h("span", { class: "badge rec" }, "recovered") : null))));
   const main = h("div");
-  body.append(h("div", { class: "conv" }, list, main));
+  body.append(h("div", { class: "sessions-view" }, list, main));
   renderTranscript(main, sess);
 }
 
@@ -32,7 +32,7 @@ function renderConversations(body, sid) {
 function restoreSessionList(body) {
   const list = $(".session-list", body);
   if (!list) return;
-  list.scrollTop = state.conv.listTop || 0;
+  list.scrollTop = state.sess.listTop || 0;
   const item = $('.session-item[aria-current="true"]', list);
   if (!item) return;
   const a = item.getBoundingClientRect(), b = list.getBoundingClientRect();
@@ -40,11 +40,11 @@ function restoreSessionList(body) {
 }
 
 function renderTranscript(main, s) {
-  const o = state.conv;
+  const o = state.sess;
   const target = state.pendingScroll && state.cur.idx.byId.get(state.pendingScroll);
   if (target && !["message", "tool_call", "tool_result", "file_operation"].includes(target.artifact_type)) o.logs = true;
   if (target) o.q = "";
-  const toolbar = h("div", { class: "card conv-tools" });
+  const toolbar = h("div", { class: "card sessions-tools" });
   const search = h("input", { class: "input", type: "search", placeholder: "Find in this session", value: o.q, "aria-label": "Find in this session" });
   const opt = (k, label) => {
     const cb = h("input", { type: "checkbox", checked: o[k] || null });
@@ -77,27 +77,93 @@ function renderTranscript(main, s) {
   draw();
 }
 
-// Explains an absent session row: what is missing, why that can happen, and what was kept.
-function missingSessionNote(s) {
-  const recovered = s.items.filter(i => i.provenance !== "intact").length;
-  const intact = s.items.length - recovered;
-  if (s.items.some(i => i.extra?.chain_status === "unlinked_chain")) {
-    return h("div", { class: "note" },
-      h("strong", null, "Recovered chat entries without a session. "),
-      `These ${fmtN(s.items.length)} ${appName(s.items[0]?.app)} chat entries (${fmtN(intact)} intact, ${fmtN(recovered)} recovered) `,
-      "are linked to each other through their previous-entry pointers, but no session row, current or recovered, points to them. ",
-      "One possible cause is a deleted session, such as a temporary or sub-agent session, whose entries survived in freed database pages. ",
-      "They are historical candidates: this does not show who deleted them or when. ",
-      "Not available: session title, model, working directory and system prompt.");
+// ---------------------------------------------------------------- what is lost: counts and field values, no prose
+// the session card's fields that come from the app's own session row
+const ROW_FIELDS = [
+  ["Ended", x => x.ended_utc || x.end_reason], ["Model", (x, r) => r.model], ["Model server", x => x.billing_base_url],
+  ["Tokens", x => x.input_tokens != null], ["Working directory", x => x.cwd], ["Profile", x => x.profile_name],
+  ["Project", x => x.project_name], ["Reasoning level", x => x.reasoning_level], ["System prompt", x => x.system_prompt_hash],
+];
+// The fields this app is known to store: those on any of its session rows in this case.
+function storedFields(app) {
+  const rows = state.cur.idx.sessionList.map(s => s.rec).filter(r => r?.app === app);
+  return ROW_FIELDS.filter(([, has]) => rows.some(r => has(r.extra || {}, r))).map(([name]) => name);
+}
+const lostValue = () => h("span", { class: "lost" }, "not recovered");
+
+const SURVIVAL = [
+  ["intact", "intact", p => p === "intact"],
+  ["rec", "recovered", p => p.startsWith("recovered")],
+  ["carved", "carved", p => p.startsWith("carved")],
+  ["log", "log only", p => p === "log_only"],
+];
+// where in the evidence a record was read from
+function recordPlace(r) {
+  return [(r.source_original_path || r.source_file || "").split(/[\\/]/).pop(),
+    r.sqlite_table ? `${r.sqlite_table}${r.sqlite_rowid != null ? ` row ${r.sqlite_rowid}` : ""}` : null,
+    r.sqlite_page != null ? `page ${r.sqlite_page}` : null,
+    r.wal_frame != null ? `WAL frame ${r.wal_frame}` : null,
+    r.source_offset != null ? `offset ${r.source_offset}` : null].filter(Boolean).join(" · ");
+}
+function recordRows(records, limit = 200) {
+  const list = h("ul", { class: "ev-records" });
+  const draw = n => list.replaceChildren(...records.slice(0, n).map(r => h("li", null,
+    h("span", { class: "time" }, fmtTs(r.timestamp_utc)),
+    h("button", { class: "linkish", type: "button", onclick: () => openDrawer(r) }, summarize(r, 90)),
+    provBadge(r, true),
+    h("span", { class: "faint" }, recordPlace(r)))),
+    ...(records.length > n ? [h("li", null, h("button", { class: "btn tiny", type: "button", onclick: () => draw(records.length) }, `Show all ${fmtN(records.length)}`))] : []));
+  draw(limit);
+  return list;
+}
+
+/* How much of the session survived (one bar), what is missing (found of expected) and, on click, the records
+   behind either. Every button opens the one panel below; button() also serves the badge in the card's heading. */
+function sessionEvidence(s, gaps) {
+  const counts = SURVIVAL.map(([cls, label, is]) => ({ cls, label, n: s.items.filter(r => is(r.provenance || "")).length }));
+  const panel = h("div", { class: "ev-panel", hidden: true });
+  const buttons = [];
+  let openKey = null;
+  const show = (k, build) => {
+    openKey = openKey === k ? null : k;
+    panel.hidden = !openKey;
+    panel.replaceChildren(...(openKey ? build() : []));
+    for (const [key, b] of buttons) b.setAttribute("aria-expanded", String(key === openKey));
+  };
+  const button = (k, attrs, build, ...kids) => {
+    const b = h("button", { type: "button", "aria-expanded": "false", ...attrs }, ...kids);
+    b.addEventListener("click", () => show(k, build));
+    buttons.push([k, b]);
+    return b;
+  };
+  const allRecords = () => [
+    h("div", { class: "faint" }, `${fmtN(s.items.length)} records name this session`,
+      // LM Studio: entries tied to each other that no session row, current or recovered, points to
+      s.items.some(r => r.extra?.chain_status === "unlinked_chain") ? " · linked by previous-entry pointers; no session row points to them" : ""),
+    recordRows(s.items),
+  ];
+  const bar = h("span", { class: "ev-bar", "aria-hidden": "true" }, counts.filter(c => c.n).map(c => {
+    const part = h("i", { class: c.cls });
+    part.style.flexGrow = c.n;
+    return part;
+  }));
+  const summary = counts.filter(c => c.n || c.cls === "intact").map(c => `${fmtN(c.n)} ${c.label}`).join(" · ");
+  const rows = [h("dt", null, "Evidence"),
+    h("dd", null, button("all", { class: "ev-line", title: "Show these records" }, allRecords, bar, h("span", null, summary)))];
+  if (gaps.length) {
+    rows.push(h("dt", null, "Missing"), h("dd", { class: "ev-missing" }, gaps.map((g, i) => {
+      const name = gapLabel(g.what, g.expected);
+      const text = [h("b", null, name.charAt(0).toUpperCase() + name.slice(1)), ` ${fmtN(g.found)} of ${fmtN(g.expected)} found`,
+        g.partial ? h("span", { class: "faint" }, ` · ${fmtN(g.partial)} partly in the log`) : null];
+      const behind = (g.record_ids || []).map(id => state.cur.idx.byId.get(id)).filter(Boolean);
+      if (!behind.length) return h("span", { class: "ev-gap", title: `Counted from ${g.expected_from}` }, text);
+      return button(`gap${i}`, { class: "ev-gap", title: `Counted from ${g.expected_from}. Show the records behind this count.` },
+        // the parser keeps at most 50 record ids per count
+        () => [h("div", { class: "faint" }, `Counted from ${g.expected_from}`, g.record_ids.length === 50 ? " · first 50 records" : ""), recordRows(behind)], text);
+    })));
   }
-  return h("div", { class: "note" },
-    h("strong", null, "Why is the session record missing? "),
-    "No row for this session was found in the sessions table, including its write-ahead log and freed pages. ",
-    "Typical causes: the row was deleted and its bytes were overwritten, or only message and tool rows survived. ",
-    "The conversation below was rebuilt from the message records that were found",
-    ` (${fmtN(intact)} intact, ${fmtN(recovered)} recovered; ${fmtN(s.msgs)} messages, ${fmtN(s.calls)} actions). `,
-    "Not available for this session: stored title, start and end times, model, token totals, working directory and system prompt. ",
-    "Times shown on messages are the messages' own, where recorded.");
+  return { el: h("div", { class: "ev" }, h("dl", { class: "kv" }, rows), panel),
+    badge: (attrs, text) => button("all", attrs, allRecords, text) };
 }
 
 function sessionCard(s) {
@@ -105,39 +171,45 @@ function sessionCard(s) {
   const x = r?.extra || {};
   const idx = state.cur.idx;
   const card = h("div", { class: "card session-card" });
+  const gaps = gapsFor(s.sid);
+  const ev = !r || gaps.length ? sessionEvidence(s, gaps) : null;
   card.append(h("div", { class: "row" },
     sessionTitleEl(s, "h2"),
-    r ? provBadge(r) : h("span", { class: "badge rec" }, "No session row: rebuilt from messages and logs"),
+    r ? provBadge(r) : ev.badge({ class: "badge rec ev-badge", title: "Show the records this session was rebuilt from" }, "No session row ▸"),
     h("span", { class: "spacer" }), r ? inspectBtn(r) : null));
   const kv = [];
-  const pair = (k, v) => { if (v != null && v !== "") kv.push(h("dt", null, k), h("dd", null, v)); };
+  // without a session row, a field the app stores there and nothing else supplies is marked as lost
+  const stored = r ? [] : storedFields(s.items[0]?.app);
+  const pair = (k, v) => {
+    if (v == null || v === "") v = stored.includes(k) ? lostValue() : null;
+    if (v != null) kv.push(h("dt", null, k), h("dd", null, v));
+  };
   pair("Agent", sessionAgent(s));
   pair("Session ID", h("span", { class: "mono" }, s.sid));
   pair("Channel", [channelLabel(r?.channel || s.items[0]?.channel), x.display_name ? ` · ${x.display_name}` : "", x.user_id ? ` (user ${x.user_id})` : ""].join(""));
-  pair("Started", r?.timestamp_utc ? fmtTs(r.timestamp_utc) : s.first != null ? fmtTs(new Date(s.first).toISOString()) : null);
+  pair("Started", r?.timestamp_utc ? fmtTs(r.timestamp_utc)
+    : s.first != null ? [fmtTs(new Date(s.first).toISOString()), h("span", { class: "faint" }, " from first record")]
+    : r ? null : lostValue());
   pair("Ended", x.ended_utc ? `${fmtTs(x.ended_utc)}${x.end_reason ? ` (${x.end_reason})` : ""}` : x.end_reason || null);
   pair("Model", modelEl(r?.model || s.items.find(i => i.model)?.model));
   pair("Model server", x.billing_base_url ? h("span", { class: "mono" }, x.billing_base_url) : null);
   const firstPrompt = s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content && !i.extra?.synthetic)
     || s.items.find(i => i.artifact_type === "message" && i.role === "user" && i.content);
-  pair("First prompt", firstPrompt ? h("button", { class: "linkish", type: "button", onclick: () => showInConversation(firstPrompt) }, clip(oneLine(firstPrompt.content), 200)) : null);
+  pair("First prompt", firstPrompt ? h("button", { class: "linkish", type: "button", onclick: () => showInSession(firstPrompt) }, clip(oneLine(firstPrompt.content), 200)) : null);
   pair("Activity", `${fmtN(s.prompts)} prompts, ${fmtN(s.msgs)} messages, ${fmtN(s.calls)} actions${x.api_call_count != null ? `, ${fmtN(x.api_call_count)} model calls` : ""}`);
-  if (x.input_tokens != null) pair("Tokens", `${fmtN(x.input_tokens)} in, ${fmtN(x.output_tokens)} out`);
+  pair("Tokens", x.input_tokens != null ? `${fmtN(x.input_tokens)} in, ${fmtN(x.output_tokens)} out` : null);
   pair("Working directory", x.cwd ? h("span", { class: "mono" }, x.cwd) : null);
   pair("Profile", x.profile_name);
   pair("Project", x.project_name);
   pair("Reasoning level", x.reasoning_level);
   if (x.parent_session_id) pair("Parent session", sessionLink(x.parent_session_id));
   if (x.sub_session_ids?.length) pair("Sub-sessions", h("span", { class: "links" }, x.sub_session_ids.map(sessionLink)));
-  if (s.replays) pair("Compaction copies", `${fmtN(s.replays)} entries ${appName(r?.app)} re-inserted when it compacted the conversation (hidden unless "Show compaction copies" is ticked)`);
+  if (stored.includes("System prompt")) pair("System prompt", null);     // shown below the card when there is one
+  // no session row of this app anywhere in the case, so which fields it stores is not known
+  if (!r && !stored.length) pair("Session details", lostValue());
+  if (s.replays) pair("Compaction copies", `${fmtN(s.replays)} entries ${appName(r?.app)} re-inserted when it compacted the chat (hidden unless "Show compaction copies" is ticked)`);
   card.append(h("dl", { class: "kv" }, kv));
-  const gaps = gapsFor(s.sid);
-  if (gaps.length) {
-    card.append(h("div", { class: "gap-note" }, h("strong", null, "Missing from this session: "),
-      gaps.map(g => `${fmtN(g.missing)} ${gapLabel(g.what, g.missing)}`).join(", "),
-      h("ul", null, gaps.map(g => h("li", null, g.explanation)))));
-  }
-  if (!r) card.append(missingSessionNote(s));
+  if (ev) card.append(ev.el);
   const sp = x.system_prompt_hash ? idx.prompts.get(x.system_prompt_hash) : null;
   if (sp) {
     card.append(h("div", { class: "sysprompt" }, fold(
@@ -149,11 +221,11 @@ function sessionCard(s) {
   return card;
 }
 
-// Open the Conversations tab at one record (from the overview, the record drawer or a session card).
-function showInConversation(r) {
+// Open the Sessions tab at one record (from the overview, the record drawer or a session card).
+function showInSession(r) {
   state.pendingScroll = r.record_id;
   closeDrawer();
-  const h2 = caseHash(state.cur.id, "conversations", r.session_id);
+  const h2 = caseHash(state.cur.id, "sessions", r.session_id);
   if (location.hash === h2) render(); else location.hash = h2;
 }
 
@@ -161,7 +233,7 @@ function showInConversation(r) {
 function sessionLink(sid) {
   const t = state.cur.idx.sessions.get(sid);
   if (!t) return h("span", { class: "mono faint" }, sid);
-  return h("button", { class: "linkish", type: "button", onclick: () => { location.hash = caseHash(state.cur.id, "conversations", sid); } },
+  return h("button", { class: "linkish", type: "button", onclick: () => { location.hash = caseHash(state.cur.id, "sessions", sid); } },
     `${t.n ?? "?"}. ${clip(sessionTitle(t), 60)}`);
 }
 
@@ -173,7 +245,7 @@ function matches(r, q) {
 }
 
 function transcript(s) {
-  const o = state.conv, idx = state.cur.idx;
+  const o = state.sess, idx = state.cur.idx;
   const frag = h("div");
   const paired = new Set();
   for (const r of s.items) {
@@ -197,8 +269,8 @@ function transcript(s) {
     if (isReplay(r) && !o.replays) continue;
     if (t === "message" && r.role === "user") startTurn(r);
     if (paired.has(r.record_id) || t === "file_operation") continue;
-    const conversational = t === "message" || t === "tool_call" || t === "tool_result";
-    if (!conversational && !o.logs) continue;
+    const isChat = t === "message" || t === "tool_call" || t === "tool_result";
+    if (!isChat && !o.logs) continue;
     if (t === "message" && !r.content && !thinkingOf(r) && !o.logs) continue;
     if (o.q && !matches(r, o.q) && !(t === "tool_call" && matches(idx.results.get(key(r.session_id, r.tool_call_id)) || {}, o.q))) continue;
     if (!turn) startTurn(null, "Before the first prompt");
@@ -212,7 +284,7 @@ function transcript(s) {
 
 function thinkingBlock(text) {
   const first = oneLine(text).slice(0, 220);
-  return h("details", { class: "fold thinking", open: state.conv.thinking },
+  return h("details", { class: "fold thinking", open: state.sess.thinking },
     h("summary", null, h("span", null, "Thinking"), h("span", { class: "think-preview" }, first), h("span", { class: "faint" }, `${fmtN(text.length)} chars`)),
     h("div", { class: "fold-body" }, text));
 }
@@ -224,7 +296,7 @@ function messageItem(r) {
   el.append(h("div", { class: "item-head" },
     h("span", { class: "who" }, who),
     h("span", { class: "time" }, fmtTs(r.timestamp_utc, false)),
-    isReplay(r) ? h("span", { class: "badge outline", title: "Copy re-inserted by LM Studio when it compacted the conversation" }, "compaction copy") : null,
+    isReplay(r) ? h("span", { class: "badge outline", title: "Copy re-inserted by LM Studio when it compacted the chat" }, "compaction copy") : null,
     r.extra?.synthetic && !isReplay(r) ? h("span", { class: "badge warn", title: r.extra.synthetic_reason || String(r.extra.synthetic) }, `Injected by ${appName(r.app)}, not typed`) : null,
     (r.channel || "").startsWith("fork:") ? h("span", { class: "badge outline" }, r.channel.slice(5)) : null,
     provBadge(r),
@@ -330,7 +402,7 @@ function callItem(r) {
       status ? h("span", { class: `badge ${status === "error" || status === "failed" ? "danger" : "ok"}` }, status) : null,
       h("span", { class: "faint" }, `${fmtN((res.tool_result || "").length)} chars · ${fmtTs(res.timestamp_utc, false)}`),
       provBadge(res),
-    ], [h("div", { id: "rec-" + res.record_id }), ...resultView(res.tool_result), h("div", { class: "row more" }, inspectBtn(res))], { open: state.conv.outputs, cls: "result" }));
+    ], [h("div", { id: "rec-" + res.record_id }), ...resultView(res.tool_result), h("div", { class: "row more" }, inspectBtn(res))], { open: state.sess.outputs, cls: "result" }));
   } else {
     el.append(h("div", { class: "help" }, r.provenance === "log_only"
       ? "Known only from the agent log: the arguments and output were not stored."
