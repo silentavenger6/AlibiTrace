@@ -2,18 +2,6 @@
 
 A short, step-by-step guide to using AlibiTrace. For full setup and command-line details, see the [README](README.md).
 
-## What is AlibiTrace?
-
-AlibiTrace answers one question: **what did someone use their local LLM for?**
-
-You give it evidence collected from a computer. It finds the traces left by local LLM apps (**Ollama, Hermes Agent, OpenClaw, LM Studio**), recovers deleted data, and shows everything in a web page on your own machine. You can see:
-
-- **What was asked**: the prompts the user typed.
-- **What the model did**: its reasoning, its replies, and actions such as writing a file.
-- **What really ran**: the agent's actions checked against Windows and Linux evidence (the *Execution* tab).
-
-Everything stays on your computer. The web page only listens on `127.0.0.1` and sends nothing to the internet.
-
 ---
 
 ## The 5 steps at a glance
@@ -35,8 +23,6 @@ You need, on your **analysis computer**:
 - A modern web browser
 
 > **Important:** never use the suspect (evidence) computer to analyse. On it you only *collect*.
-
-> **Windows tip:** if typing `python` opens the Microsoft Store, install Python from python.org (tick "Add to PATH") or turn off the Python "App execution alias" in Windows settings.
 
 ---
 
@@ -111,14 +97,7 @@ Inside a case you will see up to three tabs. Use the **Times in** switch at the 
 
 ![The UI](docs/images/image-4.png)
 
-### Overview: the big picture
-
-Start here. It shows:
-
-- **Cards** with the case risk score, the active period, which AI agents were used, how many changes the agent made, how many deleted records were recovered, and what evidence is missing.
-- **Activity heatmap** by day and hour, plus a timeline you can step through.
-- **Tools used**, **hash checks** and **warnings**.
-- **Parser output** buttons at the very bottom (see Step 5).
+### Overview: Review the case summary, activity heatmap, timeline, tools, hash checks, and warnings. Full setup and command details are in the README.
 
 ### Sessions: what happened, conversation by conversation
 
@@ -127,7 +106,7 @@ Start here. It shows:
 - Use **Find in this session** to search inside a conversation.
 - Badges show how much of a session was **intact** versus **recovered** from deleted data. If a message was edited, a slider lets you replay its earlier versions.
 
-<!-- screenshot: Sessions tab -->
+![Sessions](docs/images/image-5.png)
 
 ### Execution: did it really run?
 
@@ -140,7 +119,9 @@ It lines up what the agent *claimed* it did with what the operating system *reco
 - What ran during each conversation.
 - Agent programs that ran *outside* any conversation.
 
-<!-- screenshot: Execution tab -->
+![Execution](docs/images/image-6.png)
+
+![Execution](docs/images/image-7.png)
 
 ### Record details
 
@@ -151,7 +132,7 @@ Click any record anywhere to open a side panel with all its fields, where it cam
 ## Step 5: Save your results
 
 1. Open the case's **Overview** tab.
-2. **Scroll to the very bottom.** You will find a row called **Parser output**.
+2. Click **Case details ▾** near the top of the tab to expand it, then **scroll to the bottom of the expanded section**. You will find a row called **Parser output**.
 3. Click a file to download it:
 
 | File | What it is | Best for |
@@ -172,8 +153,8 @@ You can explore without collecting anything. Upload one of the files in the [`sa
 
 | Platform | File |
 |---|---|
-| Windows | `windows_sample_localllm_data.zip` |
-| Linux | `uac-keng-VMware-Virtual-Platform-linux-20261127204447.tar.gz` |
+| Windows | `Windows Sample.zip` |
+| Linux | `Linux.tar.gz` |
 
 > Sample data may contain real credentials. Treat it with care and don't share it further.
 

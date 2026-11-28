@@ -16,7 +16,14 @@ More background: [docs/CONSTITUTION.md](docs/CONSTITUTION.md) (mission and archi
 
 # Part A: Quick start (Windows demo)
 
-Want to see the UI without generating any evidence? Skip to step 5 and use [sample_data/VeryEvilActivity.zip](sample_data/VeryEvilActivity.zip) from this repo. It holds a real KAPE collection of Hermes and Ollama activity.
+Want to see the UI without generating any evidence? Skip to step 5 and use one of the samples in [sample_data/](sample_data/) from this repo:
+
+| Platform | File | What it holds |
+|---|---|---|
+| Windows | [sample_data/Windows Sample.zip](sample_data/Windows%20Sample.zip) | A real KAPE collection of Hermes and Ollama activity |
+| Linux | [sample_data/Linux Sample.tar.gz](sample_data/Linux%20Sample.tar.gz) | A real UAC collection (`.tar.gz`) |
+
+Sample data may contain real credentials. Treat it with care and don't share it further. For a step-by-step walkthrough, see [USER_MANUAL.md](USER_MANUAL.md).
 
 ## 1. Set up the repo
 1. Clone the AlibiTrace repo from GitHub.
@@ -78,7 +85,7 @@ Want to see the UI without generating any evidence? Skip to step 5 and use [samp
    prompts are not scored.
 
    ![Starting the UI](docs/images/image-2.png)
-2. Upload the zipped evidence (or `sample_data\VeryEvilActivity.zip`).
+2. Upload the zipped evidence, or a sample: `sample_data\Windows Sample.zip` (Windows/KAPE) or `sample_data\Linux Sample.tar.gz` (Linux/UAC).
 3. Browse what the user did with their local LLM.
 
    ![The UI](docs/images/image-4.png)
@@ -180,7 +187,7 @@ The result is `<kit>/evidence/uac-<host>-linux-<time>.tar.gz`.
 
 ## 9. Windows extension: collect with KAPE
 
-> **Status:** a real KAPE run on Hermes and Ollama is captured in `sample_data/VeryEvilActivity.zip`. The OpenClaw adapter has only been tested on synthetic data.
+> **Status:** a real KAPE run on Hermes and Ollama is captured in `sample_data/Windows Sample.zip`. The OpenClaw adapter has only been tested on synthetic data.
 
 ### 9a. Build `AlibiTrace.exe` (on a Windows workstation)
 
