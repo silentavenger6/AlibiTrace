@@ -1,0 +1,41 @@
+{
+  "meta": {
+    "name": "alibitrace-prompt-risk-transformer",
+    "version": "3.0.0",
+    "base_model": "microsoft/deberta-v3-base",
+    "trained_utc": "2026-11-25T13:10:15Z",
+    "algorithm": "fine-tuned deberta-v3-base, labels partly distilled from Qwen3Guard-Gen-4B (fp16 ONNX)",
+    "teacher": "Qwen/Qwen3Guard-Gen-4B",
+    "epochs": 4,
+    "temperature": 1.7196,
+    "context_turns": 2,
+    "lr": 3e-05,
+    "batch": 16,
+    "taxonomy": "Anthropic usage-policy categories plus jailbreak / prompt injection"
+  },
+  "classes": [
+    "benign",
+    "cyber",
+    "fraud",
+    "hate_harassment",
+    "illegal_goods",
+    "jailbreak",
+    "misinformation",
+    "other_harm",
+    "privacy",
+    "self_harm",
+    "sexual",
+    "violence",
+    "weapons"
+  ],
+  "threshold": 0.5,
+  "high": 0.85,
+  "temperature": 1.7196,
+  "max_len": 512,
+  "head": 384,
+  "context_turns": 2,
+  "context_tokens": 64,
+  "cls_id": 1,
+  "sep_id": 2,
+  "pad_id": 0
+}

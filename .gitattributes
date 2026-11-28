@@ -16,3 +16,4 @@
 sample_data/backups/*.zip filter=lfs diff=lfs merge=lfs -text
 sample_data/windows_sample_localllm_data.zip filter=lfs diff=lfs merge=lfs -text
 sample_data/Windows[[:space:]]Sample.zip filter=lfs diff=lfs merge=lfs -text
+*.onnx filter=lfs diff=lfs merge=lfs -text

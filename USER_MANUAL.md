@@ -154,7 +154,8 @@ You can explore without collecting anything. Upload one of the files in the [`sa
 | Platform | File |
 |---|---|
 | Windows | `Windows Sample.zip` |
-| Linux | `Linux.tar.gz` |
+| Linux | `Linux Sample.tar.gz` |
+| Linux | `Linux Sample 2.tar.gz` |
 
 > Sample data may contain real credentials. Treat it with care and don't share it further.
 

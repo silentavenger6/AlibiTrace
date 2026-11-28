@@ -22,7 +22,7 @@ parser/training/data/extra_labeled.jsonl
 parser/training/data/real_eval.jsonl
 parser/training/runs/
 # the fine-tuned transformer is too large for git (GitHub refuses files over 100 MB); share it separately
-parser/alibitrace/prompt_risk_transformer/
+#parser/alibitrace/prompt_risk_transformer/
 .venv-train/
 
 # Python
