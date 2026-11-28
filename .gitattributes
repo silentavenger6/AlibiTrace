@@ -1,5 +1,4 @@
 * text=auto
-
 # These run on Ubuntu (UAC, shell, Python): keep LF even when edited on Windows.
 *.sh   text eol=lf
 *.yaml text eol=lf
@@ -14,3 +13,6 @@
 /sample_data/backups/buythedip.zip filter=lfs diff=lfs merge=lfs -text
 /sample_data/backups/jensenhuangaffairwithtrump.zip filter=lfs diff=lfs merge=lfs -text
 /sample_data/windows_sample_localllm_data.zip filter=lfs diff=lfs merge=lfs -text
+sample_data/backups/*.zip filter=lfs diff=lfs merge=lfs -text
+sample_data/windows_sample_localllm_data.zip filter=lfs diff=lfs merge=lfs -text
+sample_data/Windows[[:space:]]Sample.zip filter=lfs diff=lfs merge=lfs -text
