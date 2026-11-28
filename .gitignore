@@ -8,7 +8,6 @@ Windows Solution/*/evidence/
 *.vdi
 *.vmdk
 *.E01
-jensenhuangaffairwithtrump.zip
 
 # Parser and evaluation output
 out/
@@ -40,8 +39,8 @@ dist/
 
 .claude
 
-
-sample_data/buythedip.zip
+## Internal Docs
+docs/HANDOFF*
 
 # graphify (local/non-portable artifacts)
 graphify-out/cache/
