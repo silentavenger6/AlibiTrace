@@ -314,8 +314,9 @@ def run(input_path: str, out_dir: str, tz: Optional[str] = None, swap: Optional[
             hermes_records = [r for r in records if r.app in ("hermes", "system")]
             attribution = attribute(hermes_records)
             records = hermes_records + [r for r in records if r.app not in ("hermes", "system")]
-        from .apps.ollama import link_records
+        from .apps.ollama import infer_history_times, link_records
         attribution["ollama"] = link_records([r for r in records if r.app == "ollama"])
+        attribution["ollama"]["history_times"] = infer_history_times(records)
         from .apps.openclaw import link_records as link_openclaw
         attribution["openclaw"] = link_openclaw([r for r in records if r.app == "openclaw"])
         from .apps.lmstudio import link_records as link_lmstudio

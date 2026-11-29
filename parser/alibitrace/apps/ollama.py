@@ -1,14 +1,17 @@
 """Ollama discovery and conservative native relationships over collected artifacts."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import posixpath
 
 from .registry import Discovery
 from ..redact import SECRET_KEY_NAME
+from ..timeutil import iso
 
 SOURCE_RELEASE = "v0.40.8"
 SOURCE_COMMIT = "f580b5484a58c8370c35d669555bf887783a3f68"
@@ -17,6 +20,9 @@ MAX_TEXT_FILE = 32 * 1024 * 1024
 MAX_JSON = 2 * 1024 * 1024
 MAX_CONTENT = 200_000
 MAX_ROWS = 100_000
+# The official Linux installer runs "ollama serve" as the "ollama" system user, whose home
+# is /usr/share/ollama; UAC's alibitrace/agents.yaml collects this store by absolute path.
+LINUX_SERVICE_HOMES = ("/usr/share/ollama/.ollama",)
 
 
 @dataclass
@@ -36,6 +42,8 @@ def layout(ctx):
         homes.append(posixpath.join(home, ".ollama"))
         if src.os == "windows":
             desktop.append(posixpath.join(home, "AppData/Local/Ollama"))
+    if src.os != "windows":
+        homes += LINUX_SERVICE_HOMES
     homes = sorted({p for p in homes if src.isdir(p)})
     desktop = sorted({p for p in desktop if src.isdir(p)})
     models = sorted({p for p in ctx.ollama_model_roots + [h + "/models" for h in homes] if src.isdir(p)})
@@ -120,6 +128,84 @@ def collect(ctx):
         ctx.summary["ollama"].append(parser.summary)
     records += collect_runtime(ctx, found)
     return records
+
+
+CLI_CHAT_ENDPOINT = "/api/chat"     # "ollama run" sends one streaming /api/chat request per prompt
+SESSION_GAP_S = 30 * 60             # a longer pause between requests ends a CLI session
+OTHER_CLIENT_S = 120                # a request this close to another agent's activity may be that agent's
+
+
+def _epoch(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError, OverflowError):
+        return None
+
+
+def infer_history_times(records):
+    """Ollama's CLI history has no times. Its last CLI session can still be placed: each prompt
+    "ollama run" sends is one /api/chat request in the server journal, and the history file is
+    last written by the session's final line. The session's prompts are paired, newest first,
+    with the /api/chat requests before that write. The time goes in extra.inferred_time_utc;
+    timestamp_utc stays empty because Ollama did not record it."""
+    others = sorted(t for r in records if r.app not in ("ollama", "system", "linux", "windows")
+                    and r.artifact_type in ("message", "tool_call")
+                    and (t := _epoch(r.timestamp_utc)) is not None)
+
+    def near_other_agent(t):
+        i = bisect_left(others, t - OTHER_CLIENT_S)
+        return i < len(others) and others[i] <= t + OTHER_CLIENT_S
+
+    requests = sorted(((t, r) for r in records if r.app == "ollama" and r.artifact_type == "log_event"
+                       and r.extra.get("kind") == "http_access" and r.extra.get("endpoint") == CLI_CHAT_ENDPOINT
+                       and (t := _epoch(r.timestamp_utc)) is not None), key=lambda x: x[0])
+    histories = defaultdict(list)
+    for r in records:
+        if r.app == "ollama" and r.artifact_type == "prompt_history" and not r.timestamp_utc:
+            histories[r.source_original_path].append(r)
+    result = {"method": "last CLI session's prompts paired in order with /api/chat requests before the "
+                        "history file's last write", "paired": 0, "histories": []}
+    for path, lines in sorted(histories.items(), key=lambda x: str(x[0])):
+        lines.sort(key=lambda r: r.extra.get("line_number") or 0)
+        note = {"history": path, "paired": 0}
+        result["histories"].append(note)
+        written = _epoch(lines[-1].extra.get("file_mtime_utc"))
+        if written is None:
+            note["reason"] = "history file has no last-write time"
+            continue
+        before = [(t, r) for t, r in requests if t <= written + 2]
+        if not before or written - before[-1][0] > SESSION_GAP_S:
+            note["reason"] = "no /api/chat request in the 30 minutes before the history file's last write"
+            continue
+        session = [before[-1]]
+        for t, r in reversed(before[:-1]):
+            if session[0][0] - t > SESSION_GAP_S:
+                break
+            session.insert(0, (t, r))
+        if any(near_other_agent(t) for t, _ in session):
+            note["reason"] = "another agent was active during these requests; they may not be from the CLI"
+            continue
+        prompts = [r for r in lines if not (r.content or "").startswith("/")]   # /bye, /set ... stay local
+        pairs = list(zip(reversed(prompts), reversed(session)))
+        for n, (prompt, (t, request)) in enumerate(reversed(pairs), 1):
+            latency = request.extra.get("latency_s")
+            sent = iso(datetime.fromtimestamp(t - latency, tz=timezone.utc)) if latency is not None else request.timestamp_utc
+            prompt.extra.update(
+                inferred_time_utc=sent, inferred_request_id=request.record_id,
+                inferred_time_basis=(f"Ollama records no time for history lines. Paired in order with /api/chat "
+                                     f"request {n} of {len(pairs)} in the last CLI session before the history "
+                                     f"file was last written ({lines[-1].extra.get('file_mtime_utc')}); "
+                                     + (f"the time is when that request started (logged at completion, "
+                                        f"{latency:.2f} s earlier)." if latency is not None else
+                                        "the time is when that request was logged (its completion).")
+                                     + ("" if len(session) == len(prompts) else
+                                        f" Counts differ ({len(prompts)} prompts, {len(session)} requests): "
+                                        f"the newest are paired.")))
+            request.extra["inferred_prompt_id"] = prompt.record_id
+        note.update(paired=len(pairs), prompts=len(prompts), requests_in_session=len(session),
+                    session_start_utc=session[0][1].timestamp_utc, session_end_utc=session[-1][1].timestamp_utc)
+        result["paired"] += len(pairs)
+    return result
 
 
 def link_records(records):

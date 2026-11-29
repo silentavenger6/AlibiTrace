@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+import gzip
 import hashlib
 import json
 import posixpath
 import re
 
-from ..timeutil import iso, iso_from_aware_string
-from .ollama import (MAX_CONTENT, MAX_JSON, MAX_ROWS, MAX_TEXT_FILE, clean, read_bounded,
+from ..timeutil import epoch_to_iso, iso, iso_from_aware_string
+from .ollama import (MAX_CONTENT, MAX_DATABASE, MAX_JSON, MAX_ROWS, MAX_TEXT_FILE, clean, read_bounded,
                      store_key, text, where)
 
 DIGEST = re.compile(r"^sha256:[0-9a-fA-F]{64}$")
@@ -19,7 +20,19 @@ METADATA_TYPES = {"application/vnd.docker.container.image.v1+json", "application
                   "application/vnd.ollama.image.messages", "application/vnd.ollama.image.license",
                   "application/vnd.ollama.image.json"} | MANIFEST_TYPES
 GIN = re.compile(r'^\[GIN\]\s+(\d{4}/\d{2}/\d{2} - \d{2}:\d{2}:\d{2})\s*\|\s*(\d{3})\s*\|.*?\|\s*([^|]+)\|\s*(GET|POST|DELETE|PUT|HEAD|OPTIONS)\s+"([^"\s]+)"')
+GIN_LATENCY = re.compile(r'^\[GIN\][^|]*\|[^|]*\|\s*([^|]+?)\s*\|')
+GO_DURATION = re.compile(r'(\d+(?:\.\d+)?)(h|ms|µs|us|ns|m|s)')
+GO_UNITS = {"h": 3600, "m": 60, "s": 1, "ms": 1e-3, "µs": 1e-6, "us": 1e-6, "ns": 1e-9}
 LOG_TIME = re.compile(r'\btime=("[^"]+"|\S+)')
+
+
+def go_duration(value):
+    """Seconds in a Go duration string such as 1m2.5s, 461.26ms or 47.2µs; None if it is not one."""
+    value = value.replace("μ", "µ")
+    parts = GO_DURATION.findall(value)
+    if not parts or "".join(n + u for n, u in parts) != value:
+        return None
+    return sum(float(n) * GO_UNITS[u] for n, u in parts)
 MODEL_FIELD = re.compile(r'\bmodel=("[^"]*"|\S+)')
 
 
@@ -33,6 +46,9 @@ def emit(ctx, records, kind, path, surface="runtime", **kwargs):
 
 def history(ctx, path, records):
     data = read_bounded(ctx, path, MAX_TEXT_FILE)
+    times = ctx.source.file_times(path)
+    written = {"file_mtime_utc": epoch_to_iso(times.get("mtime")), "file_mtime_origin": times.get("origin")} \
+        if times.get("mtime") is not None else {}
     offset = 0
     for number, raw in enumerate(data.splitlines(keepends=True), 1):
         if number > MAX_ROWS:
@@ -42,9 +58,44 @@ def history(ctx, path, records):
         if value:
             content, cut = text(ctx, value)
             emit(ctx, records, "prompt_history", path, "cli", content=content, content_truncated=cut,
-                 source_offset=offset, extra={"line_number": number, "kind": "input_history",
+                 source_offset=offset, extra={"line_number": number, "kind": "input_history", **written,
                  "interpretation": "physical input-history line; no response, time, model or chat identity established"})
         offset += len(raw)
+
+
+def classify(ctx, value):
+    """(timestamp_utc, timestamp_origin, extra fields) for one Ollama server log line."""
+    gin = GIN.match(value)
+    if gin:
+        extra = {"kind": "http_access", "timestamp_original": gin[1], "status_code": int(gin[2]),
+                 "peer": gin[3].strip(), "http_method": gin[4], "endpoint": gin[5], "request_body_retained": False,
+                 # gin logs a request when it completes; its latency gives the start
+                 "latency_s": go_duration(latency[1]) if (latency := GIN_LATENCY.match(value)) else None}
+        if ctx.tz is not None:
+            stamp = iso(ctx.tz.to_utc(datetime.strptime(gin[1], "%Y/%m/%d - %H:%M:%S")))
+            return stamp, f"log local time converted using {ctx.tz.method}", extra
+        return None, "local log time; timezone unresolved", extra
+    time_match = LOG_TIME.search(value)
+    if time_match:
+        original = time_match[1].strip('"')
+        stamp = iso_from_aware_string(original)
+        return stamp, "log time with recorded offset" if stamp else "log time could not be normalized", \
+            {"kind": "structured_log", "timestamp_original": original}
+    if value.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, dict) and isinstance(parsed.get("time"), str):
+                stamp = iso_from_aware_string(parsed["time"])
+                return stamp, "JSON log time with recorded offset" if stamp else "JSON log timezone unresolved", \
+                    {"kind": "json_log", "timestamp_original": parsed["time"]}
+        except ValueError:
+            pass
+    return None, None, {"kind": "unrecognized_log"}
+
+
+def model_field(value):
+    model = MODEL_FIELD.search(value)
+    return model[1].strip('"') if model else None
 
 
 def logs(ctx, path, records):
@@ -58,43 +109,83 @@ def logs(ctx, path, records):
         if not value:
             offset += len(raw)
             continue
-        stamp = None
-        basis = None
-        extra = {"line_number": number, "kind": "unrecognized_log"}
-        gin = GIN.match(value)
-        time_match = LOG_TIME.search(value)
-        if gin:
-            extra.update(kind="http_access", timestamp_original=gin[1], status_code=int(gin[2]),
-                         peer=gin[3].strip(), http_method=gin[4], endpoint=gin[5], request_body_retained=False)
-            if ctx.tz is not None:
-                stamp = iso(ctx.tz.to_utc(datetime.strptime(gin[1], "%Y/%m/%d - %H:%M:%S")))
-                basis = f"log local time converted using {ctx.tz.method}"
-            else:
-                basis = "local log time; timezone unresolved"
-        elif time_match:
-            original = time_match[1].strip('"')
-            stamp = iso_from_aware_string(original)
-            basis = "log time with recorded offset" if stamp else "log time could not be normalized"
-            extra.update(kind="structured_log", timestamp_original=original)
-        elif value.lstrip().startswith("{"):
-            try:
-                parsed = json.loads(value)
-                if isinstance(parsed, dict) and isinstance(parsed.get("time"), str):
-                    stamp = iso_from_aware_string(parsed["time"])
-                    basis = "JSON log time with recorded offset" if stamp else "JSON log timezone unresolved"
-                    extra.update(kind="json_log", timestamp_original=parsed["time"])
-            except ValueError:
-                pass
+        stamp, basis, extra = classify(ctx, value)
+        extra["line_number"] = number
         if extra["kind"] == "unrecognized_log":
             unmatched += 1
-        model = MODEL_FIELD.search(value)
         content, cut = text(ctx, value)
         emit(ctx, records, "log_event", path, content=content, content_truncated=cut,
              timestamp_utc=stamp, timestamp_origin=basis, source_offset=offset,
-             model=model[1].strip('"') if model else None, extra=extra)
+             model=model_field(value), extra=extra)
         offset += len(raw)
     if unmatched:
         ctx.warn(f"{path}: {unmatched} unrecognized log line(s) retained without inferred semantics")
+
+
+# The service journal also holds llama-server's own output (slots, samplers, graph
+# reallocations): thousands of lines per load with no request or model meaning. Only
+# the weights metadata that models.identify_models reads is kept from that output.
+LOADER_LINE = re.compile(r"llama_model_loader: loaded meta data |llama_model_loader: - kv\s+\d+:\s+general\.|"
+                         r"print_info: (file type|file size|model params)\s")
+
+
+def journal(ctx, records):
+    """Ollama server output exported by UAC (alibitrace/agents.yaml: journalctl -o json for
+    ollama.service). Each entry carries the journal's own UTC receipt time."""
+    for rel in ctx.source.collection_files("alibitrace/ollama/"):
+        if not posixpath.basename(rel).startswith("journal_ollama.json"):
+            continue
+        local = ctx.source.collection_local(rel)
+        stats = {"root": rel, "surface": "service_journal", "records": 0, "entries": 0,
+                 "not_emitted": 0, "not_emitted_basis": "llama-server internal output (slots, samplers, "
+                 "graph); still in the collected file"}
+        opener = gzip.open if rel.endswith(".gz") else open
+        digest = hashlib.sha256()
+        try:
+            with open(local, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            read = 0
+            with opener(local, "rt", encoding="utf-8", errors="replace") as fh:
+                for number, line in enumerate(iter(lambda: fh.readline(MAX_JSON), "")):
+                    read += len(line)
+                    if number >= MAX_ROWS or read > MAX_DATABASE:
+                        ctx.warn(f"{rel}: journal limited to {MAX_ROWS} entries / {MAX_DATABASE} bytes")
+                        break
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(entry, dict):
+                        continue
+                    message = entry.get("MESSAGE")
+                    if isinstance(message, list):
+                        message = bytes(b & 0xFF for b in message if isinstance(b, int)).decode("utf-8", "replace")
+                    if not isinstance(message, str) or not message.strip():
+                        continue
+                    stats["entries"] += 1
+                    _, local_basis, extra = classify(ctx, message)
+                    if extra["kind"] == "unrecognized_log":
+                        if not LOADER_LINE.search(message):
+                            stats["not_emitted"] += 1
+                            continue
+                        extra["kind"] = "model_loader"
+                    stamp = epoch_to_iso(entry.get("__REALTIME_TIMESTAMP"))
+                    extra.update(journal_line=number, unit=entry.get("_SYSTEMD_UNIT") or entry.get("_SYSTEMD_USER_UNIT"),
+                                 pid=entry.get("_PID"), uid=entry.get("_UID"), boot_id=entry.get("_BOOT_ID"),
+                                 line_time_basis=local_basis)
+                    content, cut = text(ctx, message)
+                    record = ctx.record("ollama", "log_event", content=content, content_truncated=cut,
+                                        timestamp_utc=stamp,
+                                        timestamp_origin="journal __REALTIME_TIMESTAMP" if stamp else None,
+                                        model=model_field(message), source_file=rel,
+                                        source_sha256=digest.hexdigest(),
+                                        extra={"surface": "runtime", "store_id": store_key(rel), **extra})
+                    records.append(record)
+                    stats["records"] += 1
+        except (OSError, EOFError, ValueError) as exc:
+            ctx.warn(f"{rel}: Ollama journal skipped ({type(exc).__name__}: {exc})")
+        ctx.summary["ollama"].append(stats)
 
 
 def configuration(ctx, path, records):
@@ -259,4 +350,5 @@ def collect_runtime(ctx, found):
                 except (OSError, ValueError, TypeError, RecursionError) as exc:
                     ctx.warn(f"{path}: manifest skipped ({type(exc).__name__}: {exc})")
         ctx.summary["ollama"].append({"root": root, "surface": "model_inventory", "records": len(records) - start})
+    journal(ctx, records)
     return records

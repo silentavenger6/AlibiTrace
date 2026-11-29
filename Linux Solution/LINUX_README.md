@@ -94,8 +94,14 @@ cd parser
 python3 -m alibitrace parse <kit>/evidence/uac-<host>-linux-<time>.tar.gz -o ~/cases/case1   # from 1a
 sudo python3 -m alibitrace parse /mnt/target -o ~/cases/case1 --unallocated unalloc.bin    # from 1b
 #   optional: --tz Europe/London (override the time zone)   --show-secrets (keep credentials)
-#   Ollama run as the system service: add --ollama-home /usr/share/ollama/.ollama
+#   Ollama's service store (/usr/share/ollama/.ollama) is found automatically; other relocated stores: --ollama-home <dir>
 ```
+
+Ollama on Linux gives three kinds of records: the CLI `history` (typed prompts, no times), the model inventory from the manifests, and the server journal that UAC exports (`alibitrace/ollama/journal_ollama.json.gz`). From the journal, every API request (`[GIN]` line: time, client, method, endpoint, status), each structured server event (model loads, start-up) and the GGUF metadata lines are emitted as timestamped `log_event` records. llama-server's internal output (slots, samplers, graph) is only counted, in `summary.json` → `ollama`. Ollama stores no replies on disk, so there are no Ollama sessions to rebuild.
+
+The history has no times, but its last CLI session can be placed: `ollama run` sends one `/api/chat` request per prompt, and the file is last written by the session's final line. The session's prompts (not `/bye`, `/set` …) are paired, newest first, with the `/api/chat` requests before that write; the time is the request's start (log time minus its logged latency). It goes in `extra.inferred_time_utc` with the reasoning in `extra.inferred_time_basis`; `timestamp_utc` stays empty. Nothing is paired when another agent was active within 2 minutes of the requests, or when no request falls in the 30 minutes before the write. Earlier sessions stay untimed. The record list is in `summary.json` → `attribution.ollama.history_times`.
+
+In the web UI's Overview, Ollama model requests (`/api/chat`, `/api/generate`, `/v1/chat/completions` …) show as Ollama activity with the inferred prompts (marked "≈ … time inferred"). A request during another agent's burst (±2 min) is counted on that burst as "N Ollama requests" instead, since that agent most likely used Ollama as its model server: the log names no client.
 
 The output is:
 

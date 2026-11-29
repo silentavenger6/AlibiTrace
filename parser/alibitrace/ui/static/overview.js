@@ -42,6 +42,7 @@ const OV_ICON = {
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9",
   bolt: "M9 1.5 3.5 9h4L7 14.5 12.5 7h-4z",
   pen: "M10.5 2.5l3 3L6 13H3v-3z",
+  api: "M2 5.5h9.5M9 3l2.5 2.5L9 8M14 10.5H4.5M7 8l-2.5 2.5L7 13",
 };
 function ovSvg(tag, attrs, ...kids) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -105,11 +106,18 @@ function ovRiskPill(risk) {
 }
 
 // ---------------------------------------------------------------- bursts: one app's activity without a pause over 30 min
+// Ollama server requests that carry a prompt to a model (the journal's [GIN] lines; no prompt text is logged)
+const OV_LLM_ENDPOINTS = new Set(["/api/chat", "/api/generate", "/v1/chat/completions", "/v1/completions", "/v1/responses"]);
+const OV_BACKEND_MARGIN = 120e3;          // a request this close to another agent's burst is that agent calling Ollama
+const ovIsRequest = r => r.app === "ollama" && r.artifact_type === "log_event" && r.extra?.kind === "http_access" && OV_LLM_ENDPOINTS.has(r.extra?.endpoint);
+// Ollama's CLI history has no times; the parser may pair a line with the server request it caused (extra.inferred_time_utc)
+const ovInferred = r => !r.timestamp_utc && !!r.extra?.inferred_time_utc;
+const ovWhen = r => tsMs(r.timestamp_utc) ?? (r.artifact_type === "prompt_history" ? tsMs(r.extra?.inferred_time_utc) : null);
 function ovEvents(cur) {
   const out = [];
   for (const r of cur.idx.timeline) {
     if (isReplay(r)) continue;
-    const t = tsMs(r.timestamp_utc);
+    const t = ovWhen(r);
     if (t == null) continue;
     let k = null;
     switch (r.artifact_type) {
@@ -118,28 +126,46 @@ function ovEvents(cur) {
       case "tool_call": k = "action"; break;
       case "tool_result": k = "result"; break;
       case "file_operation": k = "file"; break;
+      case "log_event": k = ovIsRequest(r) ? "request" : null; break;
     }
     if (k) out.push({ r, t, k, app: r.app });
   }
   return out;
 }
+function ovGroup(evs, all) {
+  evs.sort((a, b) => a.t - b.t || (a.k === "request") - (b.k === "request"));   // a prompt before the request it caused
+  let b = null;
+  for (const e of evs) {
+    if (!b || e.t - b.end > OV_GAP) { b = { app: e.app, start: e.t, end: e.t, ev: [], backend: 0 }; all.push(b); }
+    b.ev.push(e);
+    b.end = Math.max(b.end, e.t);
+  }
+}
 function ovBursts(cur) {
   if (cur._ovBursts) return cur._ovBursts;
-  const byApp = new Map();
+  const byApp = new Map(), requests = [];
   for (const e of ovEvents(cur)) {
+    if (e.k === "request") { requests.push(e); continue; }
     if (!byApp.has(e.app)) byApp.set(e.app, []);
     byApp.get(e.app).push(e);
   }
   const all = [];
-  for (const evs of byApp.values()) {
-    evs.sort((a, b) => a.t - b.t);
-    let b = null;
-    for (const e of evs) {
-      if (!b || e.t - b.end > OV_GAP) { b = { app: e.app, start: e.t, end: e.t, ev: [] }; all.push(b); }
-      b.ev.push(e);
-      b.end = Math.max(b.end, e.t);
-    }
+  for (const evs of byApp.values()) ovGroup(evs, all);
+  // A request inside another agent's burst is most likely that agent using Ollama as its model server:
+  // it is counted there, not shown as Ollama activity of its own.
+  const own = [];
+  for (const e of requests) {
+    const host = all.find(b => b.app !== "ollama" && e.t >= b.start - OV_BACKEND_MARGIN && e.t <= b.end + OV_BACKEND_MARGIN);
+    if (host) host.backend++;
+    else own.push(e);
   }
+  const ollama = all.filter(b => b.app === "ollama");
+  for (const e of own) {
+    const b = ollama.find(x => e.t >= x.start - OV_GAP && e.t <= x.end + OV_GAP);
+    if (b) { b.ev.push(e); b.start = Math.min(b.start, e.t); b.end = Math.max(b.end, e.t); }
+    else { const n = []; ovGroup([e], n); ollama.push(n[0]); all.push(n[0]); }
+  }
+  for (const b of ollama) b.ev.sort((x, y) => x.t - y.t || (x.k === "request") - (y.k === "request"));
   for (const b of all) ovFinish(b);
   all.sort((a, b) => a.start - b.start || a.app.localeCompare(b.app));
   for (const b of all) b.with = [...new Set(all.filter(o => o !== b && o.app !== b.app && o.start <= b.end && b.start <= o.end).map(o => o.app))];
@@ -156,6 +182,8 @@ function ovFinish(b) {
   b.replies = b.ev.filter(e => e.k === "reply" && e.r.content).length;
   b.actions = n("action");
   b.files = n("file");
+  b.requests = n("request");
+  b.inferred = b.ev.filter(e => ovInferred(e.r)).length;
   b.writes = b.ev.filter(e => ovIsWrite(e.r)).length;
   b.commands = b.ev.filter(e => ovIsCommand(e.r)).length;
   b.auto = b.ev.filter(e => e.k === "action" && e.r.attribution === "autonomous").length;
@@ -182,6 +210,10 @@ function ovFlags(b) {
     b.commands ? ovH("span", { class: "badge warn ov-flag" }, ovIco("tool"), `${fmtN(b.commands)} command${b.commands > 1 ? "s" : ""}`) : null,
     b.auto ? ovH("span", { class: "badge warn ov-flag" }, ovIco("bolt"), `${fmtN(b.auto)} autonomous`) : null,
     b.rec ? ovH("span", { class: "badge rec ov-flag" }, ovIco("trash"), `${fmtN(b.rec)} recovered`) : null,
+    b.backend ? ovH("span", { class: "badge ov-flag", title: "Model requests in Ollama's server log during this burst: most likely this agent using Ollama as its model server (the log names no client)" },
+      ovIco("api"), `${fmtN(b.backend)} Ollama request${b.backend > 1 ? "s" : ""}`) : null,
+    b.inferred ? ovH("span", { class: "badge ov-flag", title: "Ollama's CLI history has no times. These prompts are placed at the server request each one most likely caused." },
+      `≈ ${fmtN(b.inferred)} time${b.inferred > 1 ? "s" : ""} inferred`) : null,
   ].filter(Boolean);
 }
 
@@ -673,7 +705,7 @@ function ovTimeline(cur, bursts) {
 }
 
 function ovCard(b, isSel) {
-  const parts = [[b.prompts, "var(--user)"], [b.replies, "var(--assistant)"], [b.actions, "var(--tool)"], [b.files, "var(--teal)"]];
+  const parts = [[b.prompts, "var(--user)"], [b.replies, "var(--assistant)"], [b.actions, "var(--tool)"], [b.files, "var(--teal)"], [b.requests, "var(--log)"]];
   const tot = parts.reduce((n, p) => n + p[0], 0) || 1;
   const mix = ovH("div", { class: "ov-mix" }, parts.filter(p => p[0]).map(p => ovH("span", { style: `flex:${p[0] / tot};background:${p[1]}` })));
   const flags = ovFlags(b);
@@ -682,11 +714,13 @@ function ovCard(b, isSel) {
       b.with.length ? ovH("span", { class: "ov-conc", title: "Another app was active at the same time" }, `⇆ ${b.with.map(appName).join(", ")}`) : null,
       b.top ? ovRiskPill(b.top.risk) : null,
       ovH("span", { class: "ov-when" }, ovTime(b.start), ovH("span", { class: "faint" }, ` · ${ovDur(b.end - b.start)}`))),
-    ovH("div", { class: "ov-q" }, b.first ? `“${oneLine(ovSplitNote(b.first.r.content).text) || "(only an app note)"}”` : ovH("span", { class: "faint" }, "No prompt: the agent acted on its own")),
+    ovH("div", { class: "ov-q" }, b.first ? `“${oneLine(ovSplitNote(b.first.r.content).text) || "(only an app note)"}”`
+      : ovH("span", { class: "faint" }, b.requests ? "No prompt text: only the Ollama server's request log (it records no prompts)" : "No prompt: the agent acted on its own")),
     mix,
     ovH("div", { class: "ov-stats" },
       ovH("span", { title: "prompts" }, ovIco("user"), fmtN(b.prompts)), ovH("span", { title: "agent replies" }, ovIco("chat"), fmtN(b.replies)),
       ovH("span", { title: "tool calls" }, ovIco("tool"), fmtN(b.actions)), ovH("span", { title: "file operations" }, ovIco("file"), fmtN(b.files)),
+      b.requests ? ovH("span", { title: "model requests in Ollama's server log" }, ovIco("api"), fmtN(b.requests)) : null,
       ovH("span", { class: "ov-tools" }, b.tools.slice(0, 2).map(([t, n]) => ovH("span", { class: "ov-tchip" }, t, n > 1 ? ovH("b", null, ` ×${fmtN(n)}`) : null)))),
     flags.length ? ovH("div", { class: "ov-flags" }, flags) : null);
 }
@@ -719,7 +753,8 @@ function ovPanel(cur, anchor, active, onPick) {
 // one burst as a chat: the user on the right, the agent on the left, tool calls folded to their names
 function ovChat(cur, b) {
   const idx = cur.idx, chat = ovH("div", { class: "ov-chat" });
-  const meta = (who, r, ...extra) => ovH("div", { class: "ov-meta" }, who, ` · ${ovTimeS(tsMs(r.timestamp_utc))}`,
+  const meta = (who, r, ...extra) => ovH("div", { class: "ov-meta" }, who, ` · ${ovInferred(r) ? "≈ " : ""}${ovTimeS(ovWhen(r))}`,
+    ovInferred(r) ? ovH("span", { class: "faint", title: r.extra.inferred_time_basis || "" }, " · time inferred") : null,
     r.provenance === "log_only" ? ovH("span", { class: "faint", title: "Not in the database: rebuilt from the app's log file" }, " · from log") : null,
     ovRecovered(r) ? provBadge(r) : null,
     ovH("button", { class: "linkish ov-inspect", type: "button", title: "Show every field and where this came from", onclick: () => openDrawer(r) }, "inspect"), ...extra);
@@ -727,9 +762,10 @@ function ovChat(cur, b) {
   const resultOf = r => r.tool_call_id ? idx.results.get(key(r.session_id, r.tool_call_id)) : null;
   const shownFiles = new Set();
   for (const e of b.ev) if (e.k === "action") for (const f of fileOpsOf(e.r)) shownFiles.add(f.record_id);
-  let last = null, acts = null, run = null;
+  let last = null, acts = null, run = null, reqs = null;
   for (const e of b.ev) {
     const r = e.r;
+    if (e.k !== "request") reqs = null;
     if (e.k === "result" && r.tool_call_id && idx.callByKey.has(key(r.session_id, r.tool_call_id))) continue;   // shown inside its call
     if (e.k === "file" && shownFiles.has(r.record_id)) continue;       // shown inside its call
     if (e.k === "reply" && !r.content && !thinkingOf(r)) continue;     // a turn that only called tools
@@ -744,6 +780,20 @@ function ovChat(cur, b) {
         meta(r.artifact_type === "prompt_history" ? "User · typed at the prompt" : "User", r, ovRiskPill(risk)),
         ovH("div", { class: `ov-bubble${ovRecovered(r) ? " rec" : ""}${risk?.flagged ? (risk.high ? " flag-high" : " flag-med") : ""}` }, part.text || "(no text)"),
         risk?.flagged && risk.terms?.length ? ovH("div", { class: "ov-why" }, "Words behind the score: ", risk.terms.map(t => ovH("span", { class: "ov-tchip" }, t))) : null));
+    } else if (e.k === "request") {
+      // one line per request; the server logs no prompt or reply text, only that a request reached a model endpoint
+      if (!reqs) {
+        reqs = ovH("div", { class: "ov-acts ov-reqs", style: `border-left-color:${ovColor("ollama")}` },
+          ovH("div", { class: "faint ov-small" }, "Ollama server log (no prompt or reply text is logged)"));
+        chat.append(reqs);
+      }
+      const x = r.extra || {};
+      reqs.append(ovH("div", { class: "ov-fx", "data-rid": r.record_id }, ovIco("api"),
+        ovH("span", { class: "mono" }, `${ovTimeS(e.t)}  ${x.http_method || ""} ${x.endpoint || ""}`),
+        x.status_code ? ovH("span", { class: `badge ${x.status_code < 400 ? "ok" : "danger"}` }, String(x.status_code)) : null,
+        x.peer ? ovH("span", { class: "faint" }, `from ${x.peer}`) : null,
+        x.inferred_prompt_id ? ovH("span", { class: "faint", title: "The parser paired this request with a line of Ollama's CLI history" }, "· the prompt above") : null,
+        ovH("button", { class: "linkish ov-inspect", type: "button", title: "Show every field and where this came from", onclick: () => openDrawer(r) }, "inspect")));
     } else if (e.k === "note") {
       chat.append(ovH("details", { class: "ov-note", "data-rid": r.record_id },
         ovH("summary", null, `Added by ${appName(r.app)}, not typed · ${ovTime(e.t)}`), ovH("div", null, r.content || "")));
