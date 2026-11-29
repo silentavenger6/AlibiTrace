@@ -50,6 +50,3 @@ graphify-cache/
 graphify-out/graph.html
 graphify-out/.graphify_*.json
 graphify-out/.graphify_detect.json
-
-# over GitHub's 100 MB file limit: share separately
-sample_data/Linux Sample 3.tar.gz
